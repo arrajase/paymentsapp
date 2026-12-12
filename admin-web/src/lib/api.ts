@@ -12,6 +12,7 @@ import type {
   DevInbox,
   Plugin,
   PluginHealth,
+  Merchant,
   Reconciliation,
   RequestStatus,
   SystemInfo,
@@ -120,6 +121,7 @@ export const getSystem = () => backend<SystemInfo>("/admin/v1/system");
 export const getPlugins = () => backend<Plugin[]>("/admin/v1/plugins");
 export const getPluginHealth = () => backend<PluginHealth[]>("/admin/v1/plugins/health");
 export const getReconciliation = () => backend<Reconciliation>("/admin/v1/reconciliation");
+export const getMerchants = () => backend<Merchant[]>("/admin/v1/merchants");
 export const getControls = () => backend<Control[]>("/admin/v1/controls");
 export const getDevInbox = () => backend<DevInbox>("/admin/v1/dev/messages?limit=50");
 export const getAudit = (limit = 100) => backend<AuditEntry[]>(`/admin/v1/audit?limit=${limit}`);

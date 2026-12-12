@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 
 import { ApiError, backend, signInRequest } from "@/lib/api";
 import { SESSION_COOKIE } from "@/lib/session-cookie";
-import type { ChangeRequest, HealthCheck, ReconciliationRun } from "@/lib/types";
+import type { ChangeRequest, HealthCheck, MerchantDiscount, ReconciliationRun } from "@/lib/types";
 
 // Every action passes the admin's own session to the backend, which checks the role again. Nothing here trusts
 // that the form was shown only to someone allowed to submit it.
@@ -145,6 +145,44 @@ export async function cancelRequest(requestId: string, _: FormState): Promise<Fo
   revalidatePath("/plugins");
   revalidatePath("/controls");
   return { message: "Withdrawn." };
+}
+
+export async function proposeDiscount(merchantId: string, _: FormState, form: FormData): Promise<FormState> {
+  const percent = Number(text(form, "percent"));
+  const days = Number(text(form, "days"));
+  const reason = text(form, "reason");
+  if (!Number.isInteger(percent) || !Number.isInteger(days)) return { error: "Enter whole numbers for % and days." };
+  if (reason.length < 10) return { error: "Give a reason of at least 10 characters." };
+  try {
+    await backend<MerchantDiscount>(`/admin/v1/merchants/${encodeURIComponent(merchantId)}/discounts`, {
+      method: "POST",
+      body: JSON.stringify({ percent, days, reason }),
+    });
+  } catch (error) {
+    return failure(error);
+  }
+  revalidatePath("/merchants");
+  return { message: "Proposed. A compliance admin or security approver must approve it before customers see it." };
+}
+
+export async function decideDiscount(
+  discountId: string,
+  decision: "approve" | "reject" | "withdraw",
+  _: FormState,
+  form: FormData,
+): Promise<FormState> {
+  const note = text(form, "note");
+  if (decision === "reject" && note.length < 10) return { error: "Give a reason of at least 10 characters." };
+  try {
+    await backend<MerchantDiscount>(`/admin/v1/discounts/${encodeURIComponent(discountId)}/${decision}`, {
+      method: "POST",
+      body: decision === "withdraw" ? undefined : JSON.stringify({ note: note || null }),
+    });
+  } catch (error) {
+    return failure(error);
+  }
+  revalidatePath("/merchants");
+  return { message: { approve: "Approved: customers now see it.", reject: "Rejected.", withdraw: "Withdrawn." }[decision] };
 }
 
 export async function runReconciliation(_: FormState, form: FormData): Promise<FormState> {

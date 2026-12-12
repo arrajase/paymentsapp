@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from paymentsapp.api.admin.controls import router as admin_controls_router
+from paymentsapp.api.admin.deals import router as admin_deals_router
 from paymentsapp.api.admin.dev import router as admin_dev_router
 from paymentsapp.api.admin.finance import router as admin_finance_router
 from paymentsapp.api.admin.plugins import router as admin_plugins_router
@@ -88,6 +89,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_controls_router)
     app.include_router(admin_dev_router)
     app.include_router(admin_finance_router)
+    app.include_router(admin_deals_router)
     app.include_router(app_config_router)
     app.include_router(identity_router)
     app.include_router(kyc_router)

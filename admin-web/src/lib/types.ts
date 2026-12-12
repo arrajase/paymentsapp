@@ -144,3 +144,30 @@ export type Reconciliation = {
   totals: { escrow: number; in_transit: number; wallets: number };
   runs: ReconciliationRun[];
 };
+
+export type MerchantDiscount = {
+  id: string;
+  percent: number;
+  starts_at: string;
+  ends_at: string;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  reason: string;
+  proposed_by: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  live: boolean;
+};
+
+export type Merchant = {
+  id: string;
+  name: string;
+  upi_id: string;
+  city: string;
+  area: string;
+  category: string;
+  rating: number | null;
+  active: boolean;
+  items: { id: string; name: string; price: number; tags: string[]; active: boolean }[];
+  discounts: MerchantDiscount[];
+};

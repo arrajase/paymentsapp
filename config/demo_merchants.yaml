@@ -1,0 +1,159 @@
+# Demo merchants for the deals assistant (plan M12). Fictional businesses: any resemblance to a real one is
+# accidental. `uv run python -m paymentsapp.cli seed-demo-merchants` creates each as a business customer at the mock
+# bank (login ID = handle, an INR account and the UPI ID <handle>@okmockbank) and fills the payments app's catalogue.
+# The password comes from DEMO_MERCHANT_PASSWORD (or is asked for), never from this file.
+#
+# Prices are in rupees here, for readability; the catalogue stores paise. category is a spend insights category.
+# Mobile numbers come from a reserved demo range (70000 001xx) because the mock bank needs one per customer.
+
+version: 1
+
+merchants:
+  - name: Sweet Crumbs Bakery
+    handle: sweetcrumbs
+    mobile: "7000000101"
+    city: Bengaluru
+    area: Koramangala
+    category: dining
+    rating: 4.5
+    discount_percent: 10
+    items:
+      - {name: Chocolate truffle slice, price: 180, tags: [cake, chocolate, dessert, slice]}
+      - {name: Red velvet cupcake, price: 120, tags: [cake, cupcake, dessert, red velvet]}
+      - {name: Eggless black forest cake (500 g), price: 650, tags: [cake, eggless, dessert, celebration]}
+      - {name: Butter croissant, price: 90, tags: [bakery, croissant, breakfast, snack]}
+
+  - name: Bean Theory Cafe
+    handle: beantheory
+    mobile: "7000000102"
+    city: Bengaluru
+    area: Koramangala
+    category: dining
+    rating: 4.3
+    items:
+      - {name: Cappuccino, price: 160, tags: [coffee, hot drink, cafe]}
+      - {name: Cold brew, price: 190, tags: [coffee, cold drink, cafe]}
+      - {name: Banana walnut cake slice, price: 140, tags: [cake, dessert, slice]}
+      - {name: Avocado toast, price: 260, tags: [breakfast, snack, healthy]}
+
+  - name: Nawab Biryani House
+    handle: nawabbiryani
+    mobile: "7000000103"
+    city: Bengaluru
+    area: Koramangala
+    category: food_delivery
+    rating: 4.4
+    discount_percent: 15
+    items:
+      - {name: Chicken dum biryani, price: 320, tags: [biryani, chicken, meal, spicy]}
+      - {name: Veg biryani, price: 240, tags: [biryani, veg, meal]}
+      - {name: Phirni, price: 90, tags: [dessert, sweet, indian]}
+
+  - name: Cake Studio
+    handle: cakestudio
+    mobile: "7000000104"
+    city: Bengaluru
+    area: Indiranagar
+    category: dining
+    rating: 4.7
+    items:
+      - {name: Red velvet jar cake, price: 220, tags: [cake, red velvet, dessert, jar]}
+      - {name: Blueberry cheesecake slice, price: 260, tags: [cake, cheesecake, dessert, slice]}
+      - {name: Chocolate fudge cake (1 kg), price: 1200, tags: [cake, chocolate, celebration]}
+
+  - name: Tandoor Tales
+    handle: tandoortales
+    mobile: "7000000105"
+    city: Bengaluru
+    area: Indiranagar
+    category: food_delivery
+    rating: 4.2
+    items:
+      - {name: Paneer tikka, price: 280, tags: [starter, veg, tandoor, spicy]}
+      - {name: Butter naan and dal makhani, price: 300, tags: [meal, veg, north indian]}
+      - {name: Gulab jamun (2), price: 80, tags: [dessert, sweet, indian]}
+
+  - name: Green Bowl
+    handle: greenbowl
+    mobile: "7000000106"
+    city: Bengaluru
+    area: Indiranagar
+    category: dining
+    rating: 4.1
+    discount_percent: 20
+    items:
+      - {name: Quinoa salad bowl, price: 290, tags: [salad, healthy, veg, meal]}
+      - {name: Fruit and yoghurt parfait, price: 170, tags: [dessert, healthy, breakfast]}
+      - {name: Cold-pressed juice, price: 150, tags: [juice, healthy, cold drink]}
+
+  - name: Mithai Mahal
+    handle: mithaimahal
+    mobile: "7000000107"
+    city: Chennai
+    area: T. Nagar
+    category: dining
+    rating: 4.6
+    discount_percent: 10
+    items:
+      - {name: Mysore pak (250 g), price: 220, tags: [sweet, indian, dessert, festive]}
+      - {name: Rasmalai (2), price: 120, tags: [sweet, indian, dessert]}
+      - {name: Eggless pineapple cake (500 g), price: 450, tags: [cake, eggless, dessert, celebration]}
+
+  - name: Filter Kaapi Corner
+    handle: filterkaapi
+    mobile: "7000000108"
+    city: Chennai
+    area: T. Nagar
+    category: dining
+    rating: 4.5
+    items:
+      - {name: Filter coffee, price: 40, tags: [coffee, hot drink, south indian]}
+      - {name: Ghee roast dosa, price: 120, tags: [dosa, breakfast, south indian, meal]}
+      - {name: Kesari bath, price: 60, tags: [sweet, dessert, south indian]}
+
+  - name: Chettinad Spice Kitchen
+    handle: chettinadspice
+    mobile: "7000000109"
+    city: Chennai
+    area: T. Nagar
+    category: food_delivery
+    rating: 4.3
+    items:
+      - {name: Chettinad chicken curry with parotta, price: 340, tags: [meal, chicken, spicy, south indian]}
+      - {name: Veg meals, price: 180, tags: [meal, veg, south indian, thali]}
+
+  - name: Ocean Breeze Bakery
+    handle: oceanbreeze
+    mobile: "7000000110"
+    city: Chennai
+    area: Adyar
+    category: dining
+    rating: 4.4
+    discount_percent: 15
+    items:
+      - {name: Plum cake slice, price: 70, tags: [cake, slice, dessert, bakery]}
+      - {name: Chocolate eclair, price: 95, tags: [dessert, chocolate, pastry]}
+      - {name: Vanilla birthday cake (1 kg), price: 900, tags: [cake, celebration, vanilla]}
+
+  - name: Dosa Republic
+    handle: dosarepublic
+    mobile: "7000000111"
+    city: Chennai
+    area: Adyar
+    category: food_delivery
+    rating: 4.0
+    items:
+      - {name: Masala dosa, price: 110, tags: [dosa, breakfast, south indian, veg]}
+      - {name: Mini idli sambar, price: 90, tags: [idli, breakfast, south indian, veg]}
+
+  - name: Choco Lane Desserts
+    handle: chocolane
+    mobile: "7000000112"
+    city: Chennai
+    area: Adyar
+    category: dining
+    rating: 4.6
+    items:
+      - {name: Molten lava cake, price: 190, tags: [cake, chocolate, dessert]}
+      - {name: Brownie with ice cream, price: 210, tags: [dessert, chocolate, brownie, ice cream]}
+      - {name: Tiramisu cup, price: 230, tags: [dessert, coffee, cake]}

@@ -1,0 +1,20 @@
+# Deals assistant (plan M12): where customers can choose to be, and limits on the chat.
+# Changing this file needs a reviewed pull request.
+
+version: 1
+
+# The cities and areas a customer can pick (once, in the app). No GPS: a coarse, chosen location only.
+locations:
+  Bengaluru: [Koramangala, Indiranagar]
+  Chennai: [T. Nagar, Adyar]
+
+chat:
+  messages_per_hour: 20 # per customer, to keep AI cost and abuse in check
+  history_messages: 8 # earlier turns the model sees, to follow up ("something cheaper")
+  options_per_reply: 3
+  keep_days: 30 # chat history is deleted after this, or at once when the consent is withdrawn
+
+# Discounts a merchant offers. One needs a second admin's approval before customers see it.
+discounts:
+  max_percent: 50
+  max_days: 90
