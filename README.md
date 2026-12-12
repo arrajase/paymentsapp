@@ -172,60 +172,6 @@ To change an admin's password on the deployment, run from `backend/` with `DATAB
 Free services sleep after 15 minutes without traffic; the first request then takes about a minute (the mock bank
 sleeps too). While the API sleeps the worker is paused, and missed bank events are caught up when it wakes.
 
-## Status
-
-Phase 0 (foundations) is in progress. Done: backend skeleton, logging with PII redaction, the error format, the
-mock bank adapter, the reviewed config files, the database layer with migrations, the hash-chained audit log, field
-encryption, admin sign-in with roles, the plugin registry with maker-checker approvals, and the admin website
-(sign-in, plugins, controls, approvals, audit log, Dev inbox), and runtime controls with `GET /v1/app-config` for the
-mobile app.
-
-Phase 1 (customer onboarding) backend is done: sign-up and sign-in by OTP, device registration with an app PIN,
-device-signed returning sign-in, rotating refresh tokens, a second identifier, slim KYC (T0, T1, mock T2) and consents.
-Try it from http://localhost:8001/docs: request a code, read it on the admin website's **Dev inbox**, then verify it.
-The mobile app covers the same flows on the Android emulator.
-
-Phase 2 (UPI linking) is built: step-up confirmation with the app PIN and device key, finding the customer's UPI ID
-by their verified mobile at the mock bank, the KYC name match, a `LINK` consent approved with the UPI PIN on the mock
-bank website, set default, unlink, and the signed bank webhook. To try it in the app, complete minimum KYC with the
-same name as the mock bank account (for the test customer `test1`, **Test User**), open **Bank accounts (UPI)**, link
-the UPI ID found for your mobile, then approve the request under **App Permissions** on the mock bank website and
-tap **I've approved it**. The worker polls the bank's event feed for missed webhooks, the
-admin website shows each plugin's health, and the contract tests run nightly in CI
-(`.github/workflows/mockbank-contract.yml`, which needs the `MOCKBANK_*` repository secrets). Refusing to disable a
-plugin that holds money arrives with the ledger in Phase 3.
-
-Phase 3 (wallet and payments) is built. In the app's **Wallet**:
-- **Add money** from your linked UPI ID; approve it under **Pending Requests** on the mock bank website with the UPI
-  PIN.
-- **Pay a UPI ID**, for example a merchant created as an ordinary customer on the mock bank website.
-- **Send to a wallet** (another app customer, by mobile number) and **Withdraw to bank**: both need full KYC, and
-  for sending, the recipient needs full KYC too.
-
-Spend insights (AI) are in the app under **Spend insights**: turn them on, optionally include the linked bank
-account (approved under **App Permissions** on the mock bank website), and see this month's spending by category
-with short cards about what changed. The figures are computed by the backend; an AI model only words them. Without a
-model the cards use template text. To use OpenAI, open **Plugins > openai** on the admin website, propose your model
-name (for example `gpt-4.1-mini`), the API key and **enabled**, and have the second admin approve it. Rules and
-thresholds are in `config/insights.yaml`; see `docs/compliance/ai-governance.md` for what the model may see.
-
-The deals assistant is in the app under **Deals assistant**: turn on personalised offers, pick a city and area, and
-ask in your own words ("I'm craving cakes", "dinner under ₹300", "something cheaper"). It suggests up to three items
-from the demo merchants in `config/demo_merchants.yaml`, or a place you already pay often, that fit your wallet
-balance and usual spending. Shops can't pay to rank higher, and if you've spent more than usual this month it says so; **Pay**
-opens the normal Pay screen with the shop's UPI ID and price filled in. Load the merchants once with
-`uv run python -m paymentsapp.cli seed-demo-merchants` from `backend/` (it creates them at the mock bank too; set `DEMO_MERCHANT_PASSWORD` first).
-Merchant discounts are proposed and approved on the admin website's **Merchants** page. Chat limits and locations
-are in `config/deals.yaml`.
-
-Payments out are confirmed with the app PIN. Limits by KYC tier are in `config/compliance_limits.yaml`. The admin
-website's **Reconciliation** page shows the ledger totals and compares the escrow account with the bank. The bank's
-escrow balance must equal the ledger's for a clean run, so money put into escrow outside the app (for example a test
-deposit on the mock bank website) shows up as an issue.
-
-Integration tests wipe and rebuild the `*_test` database on every run. CI has no database, so it runs unit tests
-only.
-
 ## How it works
 
 Diagrams of the main flows. GitHub draws them; in VS Code, install a Mermaid preview extension. Amounts move in the
