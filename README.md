@@ -8,6 +8,7 @@ account.
 - [PROJECT_PLAN.md](PROJECT_PLAN.md): the design, modules, security and regulatory checks, and roadmap.
 - [build-and-compliance-roadmap.md](build-and-compliance-roadmap.md): the parallel build and regulatory tracks.
 - [docs/integrations/mockbank-api.md](docs/integrations/mockbank-api.md): how the backend uses the mock bank.
+- [How it works](#how-it-works): flow diagrams for sign-in, UPI linking, payments, insights, deals and admin approvals.
 
 ## Quick start
 
@@ -224,3 +225,249 @@ deposit on the mock bank website) shows up as an issue.
 
 Integration tests wipe and rebuild the `*_test` database on every run. CI has no database, so it runs unit tests
 only.
+
+## How it works
+
+Diagrams of the main flows. GitHub draws them; in VS Code, install a Mermaid preview extension. Amounts move in the
+app's own double-entry ledger; the mock bank holds the real (mock) money in the escrow account.
+
+### The parts
+
+```mermaid
+flowchart LR
+    phone["Mobile app<br/>(Expo, React Native)"]
+    admin["Admin website<br/>(Next.js)"]
+    subgraph backend["Backend (FastAPI)"]
+        api["API"]
+        worker["Worker<br/>(bank events, settling, reconciliation, nightly insights)"]
+    end
+    db[("Postgres (Neon)<br/>ledger, payments, audit log")]
+    bank["MockBank<br/>customer accounts, UPI IDs,<br/>wallet escrow account"]
+    ai["OpenAI<br/>(plugin, optional)"]
+
+    phone -->|"HTTPS, signed device"| api
+    admin -->|"staff sign-in, maker-checker"| api
+    api --> db
+    worker --> db
+    api -->|"partner API"| bank
+    worker -->|"events, statements"| bank
+    bank -->|"signed webhooks"| api
+    api -->|"redacted data only"| ai
+```
+
+### Sign-up and sign-in
+
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    participant App as Mobile app
+    participant API as Backend
+    participant Inbox as Dev inbox (admin website)
+
+    C->>App: Enter mobile number
+    App->>API: POST /v1/auth/otp
+    API->>Inbox: One-time code (stands in for SMS)
+    C->>App: Enter the code
+    App->>API: Verify code
+    App->>App: Create a device key pair (private key stays on the phone)
+    C->>App: Choose an app PIN
+    App->>API: Enrol device: public key + app PIN
+    API-->>App: Access and refresh tokens
+
+    Note over App,API: Returning sign-in, no code needed
+    App->>API: Ask for a challenge
+    API-->>App: Challenge
+    App->>App: Sign it with the device key (after app PIN or fingerprint)
+    App->>API: Signed challenge
+    API-->>App: New tokens
+```
+
+KYC tiers: **T0** after sign-up, **T1** with name and date of birth (minimum KYC), **T2** from the KYC plugin (mock,
+approves at once). Limits per tier are in `config/compliance_limits.yaml`.
+
+### Linking a UPI ID
+
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    participant App as Mobile app
+    participant API as Backend
+    participant Bank as MockBank
+
+    C->>App: Bank accounts (UPI), link
+    App->>API: Step-up: sign with device key + app PIN
+    API->>Bank: Find UPI IDs for the verified mobile number
+    Bank-->>API: UPI ID and account holder name
+    API->>API: Name must match the KYC name
+    API->>Bank: Request a LINK consent
+    API-->>App: Link pending
+    C->>Bank: Website, App Permissions, approve with UPI PIN
+    Bank-->>API: Webhook consent.updated (worker polls too)
+    API->>Bank: Read the consent again (never trust the event alone)
+    API->>API: Link becomes active
+```
+
+### Adding money to the wallet
+
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    participant App as Mobile app
+    participant API as Backend
+    participant Bank as MockBank
+    participant L as Ledger
+
+    C->>App: Add money, amount
+    App->>API: POST add money (Idempotency-Key)
+    API->>API: Check KYC limits, save payment CHECKED
+    API->>Bank: Collect request: customer UPI ID to escrow
+    API-->>App: AWAITING_AUTH
+    C->>Bank: Website, Pending Requests, approve with UPI PIN
+    Bank->>Bank: Customer account to escrow account
+    Bank-->>API: Webhook collect.updated
+    API->>Bank: Read the collect request again
+    API->>L: Debit escrow, credit customer wallet
+    API->>API: Payment SUCCESS
+    API-->>App: Balance updated, alert sent
+```
+
+If the bank's answer is lost the payment is `UNKNOWN`; the worker asks again until it settles. Money is credited
+only from the bank's own record, and only once.
+
+### Paying a UPI ID or withdrawing to the bank
+
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    participant App as Mobile app
+    participant API as Backend
+    participant L as Ledger
+    participant Bank as MockBank
+
+    C->>App: Pay, UPI ID and amount
+    App->>API: Check payee
+    API->>Bank: Verify UPI ID
+    API-->>App: Masked name
+    C->>App: Confirm with app PIN
+    App->>API: POST payment (Idempotency-Key, step-up token)
+    API->>API: Check limits and balance
+    API->>L: Hold: debit wallet, credit in transit
+    API->>Bank: Pay from escrow to the payee
+    alt Bank says SUCCESS
+        API->>L: Capture: debit in transit, credit escrow
+        API-->>App: Paid
+    else Bank says FAILED
+        API->>L: Release: money back to the wallet
+        API-->>App: Did not go through
+    else No answer
+        API-->>App: Checking with the bank (UNKNOWN)
+        Note over API,Bank: Worker retries with the same idempotency key until SUCCESS or FAILED
+    end
+```
+
+A withdrawal is the same, paid to the customer's own default linked UPI ID. **Send to a wallet** (P2P) never
+reaches the bank: the ledger debits one wallet and credits the other in one step (both customers need full KYC).
+
+### Payment states
+
+```mermaid
+stateDiagram-v2
+    [*] --> CREATED
+    CREATED --> CHECKED: limits and balance OK
+    CHECKED --> AWAITING_AUTH: add money, waiting for the UPI PIN at the bank
+    CHECKED --> SUCCESS
+    CHECKED --> FAILED
+    CHECKED --> UNKNOWN: bank answer lost
+    AWAITING_AUTH --> SUCCESS
+    AWAITING_AUTH --> FAILED: rejected or expired
+    UNKNOWN --> SUCCESS: worker asked again
+    UNKNOWN --> FAILED
+    SUCCESS --> [*]
+    FAILED --> [*]
+```
+
+### Spend insights (AI)
+
+```mermaid
+flowchart TD
+    consent{"AI insights consent on?"} -->|no| off["Nothing is read or stored"]
+    consent -->|yes| wallet["Wallet payments<br/>(from the app's own records)"]
+    consent -->|yes| stmt{"Bank statement included?<br/>(STATEMENT consent approved at the bank)"}
+    stmt -->|yes| bank["Bank statement lines<br/>(wallet top-ups and withdrawals skipped)"]
+    wallet --> cat["Categorise each payee<br/>rules first, then AI for unknown merchants"]
+    bank --> cat
+    cat --> analysis["Code computes totals, changes, unusual spends"]
+    analysis --> word["AI words each finding<br/>(figures only, no names or UPI IDs)"]
+    word --> check{"Every number from the figures?<br/>No banned claims?"}
+    check -->|yes| card["Insight card"]
+    check -->|no| tpl["Template text"]
+    tpl --> card
+```
+
+Runs on the first visit, on **Refresh**, and nightly from 01:00 IST in the worker. Turning the consent off deletes
+the copied data and cards.
+
+### Deals assistant (AI agent)
+
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    participant App as Mobile app
+    participant API as Backend
+    participant Agent as AI agent (OpenAI)
+    participant Tools as Tools (code)
+
+    C->>App: "I'm craving cakes"
+    App->>API: POST /v1/deals/chat
+    API->>API: Consent, chosen area, hourly limit
+    API->>Agent: Redacted message + last few turns
+    Agent->>Tools: find_food(cake)
+    Tools-->>Agent: Options ranked by code: fits wallet, usual spend, shops paid before, rating, capped discount
+    Agent->>Tools: my_budget() if money matters
+    Tools-->>Agent: Balance and this month vs usual
+    Agent->>Tools: answer(text, option ids)
+    Tools->>Tools: Check: ids found this turn, numbers from tool results, no identifiers or advice
+    alt Check fails
+        Tools-->>Agent: Problems, fix and answer again
+    end
+    API->>API: Add a spending note if this month is above usual
+    API->>API: Store encrypted chat, audit what was shown and why
+    API-->>App: Reply + option cards
+    C->>App: Pay on a card
+    App->>App: Opens the normal Pay screen, prefilled (app PIN still needed)
+```
+
+Without the OpenAI plugin, or if the agent fails, a keyword reader and template replies answer instead. Turning
+**Personalised offers** off deletes the chat and the saved area.
+
+### Admin changes (maker-checker)
+
+```mermaid
+sequenceDiagram
+    actor M as Admin 1 (maker)
+    actor K as Admin 2 (checker)
+    participant Web as Admin website
+    participant API as Backend
+    participant Audit as Audit log
+
+    M->>Web: Propose a change (plugin key, control, merchant discount)
+    Web->>API: Change request (secrets encrypted, never shown again)
+    API->>Audit: Proposed
+    K->>Web: Approvals
+    Web->>API: Approve or reject
+    API->>API: Same person can't approve their own change
+    API->>Audit: Approved, change applied
+```
+
+### Background worker
+
+```mermaid
+flowchart LR
+    tick(["Every few seconds"]) --> events["Read the bank's event feed<br/>(webhooks missed)"]
+    tick --> settle["Settle payments still<br/>AWAITING_AUTH or UNKNOWN"]
+    tick --> recon["Once a day: reconcile<br/>escrow at the bank vs the ledger"]
+    tick --> insights["From 01:00 IST: nightly<br/>spend insights"]
+    tick --> clean["Once a day: delete<br/>old deals chat"]
+```
+
+On Render the worker runs inside the API process (`RUN_WORKER_IN_API`); locally it is its own terminal tab.
