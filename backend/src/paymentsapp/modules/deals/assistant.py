@@ -5,8 +5,13 @@ Each customer message:
 2. finds matching items from active merchants in the customer's chosen city (code);
 3. ranks them for this customer (code): what fits the wallet balance and their usual spend, shops they've paid
    before, approved discounts, rating and being in their area. Nothing costing more than the wallet holds is
-   offered, unless nothing else matches;
-4. gets a short reply worded from those results and figures only, checked, or template text.
+   offered, unless nothing else matches. A place the customer already pays often, even one outside the catalogue,
+   can be suggested too ("your usual place");
+4. gets a short reply worded from those results and figures only, checked, or template text. If the customer has
+   already spent more than in a usual month, the reply says so plainly: not buying is a fine answer too.
+
+Neutral by design: merchants can't pay to be shown. The only thing a merchant controls is an approved discount, and
+its effect on the ranking is capped (ranking weights in config/deals.yaml).
 
 What was shown and why is kept on the chat message and written to the audit log (plan 8.7). The chat needs the
 ai_deals feature switch, the personalised offers consent and a chosen location.
@@ -88,15 +93,22 @@ async def set_location(
 class Profile:
     balance: int
     typical: int | None  # their usual shop payment (wallet) or food spend (bank), in paise
-    over_usual: bool  # this month's food spend is already above their usual month
+    spent_this_month: int
+    usual_month: int | None  # an average earlier month, None without history
     paid_merchants: set[str] = field(default_factory=set)  # merchant UPI IDs they have paid
+    places: dict[str, list[int]] = field(default_factory=dict)  # UPI ID -> amounts paid there (wallet)
+    food_places: set[str] = field(default_factory=set)  # UPI IDs that spend insights put under food
+
+    @property
+    def over_usual(self) -> bool:
+        return bool(self.usual_month and self.spent_this_month > self.usual_month)
 
 
 async def profile(session: AsyncSession, customer_id: uuid.UUID) -> Profile:
     since = _now() - timedelta(days=HISTORY_DAYS)
     payments = (
         await session.execute(
-            select(Payment.amount, Payment.completed_at, Payment.counterparty_masked).where(
+            select(Payment.id, Payment.amount, Payment.completed_at, Payment.counterparty_masked).where(
                 Payment.customer_id == customer_id,
                 Payment.kind == "merchant",
                 Payment.status == "SUCCESS",
@@ -104,7 +116,23 @@ async def profile(session: AsyncSession, customer_id: uuid.UUID) -> Profile:
             )
         )
     ).all()
-    food: list[tuple[int, datetime]] = [(amount, when) for amount, when, _ in payments if when is not None]
+    food: list[tuple[int, datetime]] = [(amount, when) for _, amount, when, _ in payments if when is not None]
+    places: dict[str, list[int]] = {}
+    for _, amount, _, upi in payments:
+        places.setdefault(str(upi).lower(), []).append(amount)
+    # Wallet payments that spend insights categorised (only with that consent) say which places are for food.
+    food_ids = set(
+        (
+            await session.scalars(
+                select(SpendTransaction.source_ref).where(
+                    SpendTransaction.customer_id == customer_id,
+                    SpendTransaction.source == "wallet",
+                    SpendTransaction.category.in_(FOOD),
+                )
+            )
+        ).all()
+    )
+    food_places = {str(upi).lower() for pid, _, _, upi in payments if str(pid) in food_ids}
     # Bank lines held for insights (only with that consent) add food spending outside the wallet.
     bank = (
         await session.execute(
@@ -128,8 +156,11 @@ async def profile(session: AsyncSession, customer_id: uuid.UUID) -> Profile:
     return Profile(
         balance=await ledger.wallet_balance(session, customer_id),
         typical=typical,
-        over_usual=bool(usual_month and spent_now > usual_month),
-        paid_merchants={str(upi).lower() for _, _, upi in payments},
+        spent_this_month=spent_now,
+        usual_month=usual_month,
+        paid_merchants=set(places),
+        places=places,
+        food_places=food_places,
     )
 
 
@@ -138,8 +169,13 @@ async def profile(session: AsyncSession, customer_id: uuid.UUID) -> Profile:
 
 @dataclass
 class Option:
-    item: MerchantItem
-    merchant: Merchant
+    kind: str  # "catalogue", or "usual": a place the customer pays often, outside the catalogue
+    item_id: str | None
+    item: str
+    merchant: str
+    upi_id: str
+    area: str | None
+    rating: float | None
     price: int
     discount: int  # percent, 0 for none
     net: int
@@ -150,13 +186,13 @@ class Option:
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "item_id": str(self.item.id),
-            "merchant_id": str(self.merchant.id),
-            "item": self.item.name,
-            "merchant": self.merchant.name,
-            "upi_id": self.merchant.upi_id,
-            "area": self.merchant.area,
-            "rating": self.merchant.rating,
+            "kind": self.kind,
+            "item_id": self.item_id,
+            "item": self.item,
+            "merchant": self.merchant,
+            "upi_id": self.upi_id,
+            "area": self.area,
+            "rating": self.rating,
             "price": self.price,
             "discount_percent": self.discount,
             "net_price": self.net,
@@ -164,6 +200,56 @@ class Option:
             "paid_before": self.paid_before,
             "affordable": self.affordable,
         }
+
+
+def _weights() -> dict[str, float]:
+    return {k: float(v) for k, v in deals_config()["ranking"].items()}
+
+
+USUAL_ITEM = "Your usual order"
+
+
+def usual_place(
+    me: Profile, keywords: list[str], skip: set[str], max_price: int | None, below: int | None
+) -> Option | None:
+    """The place the customer pays most often that suits the request, outside the catalogue. A place qualifies when
+    they've paid it at least twice and its UPI name contains a word they asked for ("cake" in cakecorner@...), or
+    spend insights put it under food. The suggested amount is what they usually pay there."""
+    best: tuple[int, int, str] | None = None
+    for upi, amounts in me.places.items():
+        if upi in skip or len(amounts) < 2:
+            continue
+        handle = upi.split("@")[0]
+        named = any(len(k) >= 3 and k in handle for k in keywords)
+        if not named and upi not in me.food_places:
+            continue
+        rank_key = (int(named), len(amounts), upi)
+        if best is None or rank_key > best:
+            best = rank_key
+    if best is None:
+        return None
+    name_matched, times, upi = best
+    amount = int(statistics.median(me.places[upi]))
+    if (max_price is not None and amount > max_price * 100) or (below is not None and amount >= below):
+        return None
+    w = _weights()
+    reasons = [f"You've paid here {times} times", f"You usually pay {rupees(amount)}"]
+    return Option(
+        "usual",
+        None,
+        USUAL_ITEM,
+        upi,
+        upi,
+        None,
+        None,
+        amount,
+        0,
+        amount,
+        w["match"] * name_matched + w["paid_before"] + w["usual_place"],
+        reasons,
+        True,
+        amount <= me.balance,
+    )
 
 
 async def vocabulary(session: AsyncSession, city: str) -> set[str]:
@@ -197,6 +283,7 @@ async def rank(
             .where(Merchant.city == where.city, Merchant.active, MerchantItem.active)
         )
     ).all()
+    w = _weights()
     options: list[Option] = []
     discounts: dict[uuid.UUID, int] = {}
     for item, merchant in rows:
@@ -213,7 +300,10 @@ async def rank(
         if below is not None and net >= below:
             continue
         paid_before = merchant.upi_id.lower() in me.paid_merchants
-        score = 40.0 * relevance + (merchant.rating or 0) * 4 + percent * 0.5
+        # A discount helps the customer, so it counts, but never more than discount_max points: a merchant can't
+        # buy the top spot.
+        score = w["match"] * relevance + (merchant.rating or 0) * w["rating"]
+        score += min(percent * w["discount_per_percent"], w["discount_max"])
         reasons = []
         if percent:
             reasons.append(f"{rupees(net)} after {percent}% off")
@@ -226,14 +316,37 @@ async def rank(
             if me.over_usual:
                 score -= 10 * ratio  # already above their usual month: lean cheaper
         if paid_before:
-            score += 15
+            score += w["paid_before"]
             reasons.append("You've paid here before")
         if merchant.area == where.area:
-            score += 10
+            score += w["same_area"]
             reasons.append(f"In {merchant.area}")
         if merchant.rating:
             reasons.append(f"Rated {merchant.rating:.1f}")
-        options.append(Option(item, merchant, item.price, percent, net, score, reasons, paid_before, net <= me.balance))
+        options.append(
+            Option(
+                "catalogue",
+                str(item.id),
+                item.name,
+                merchant.name,
+                merchant.upi_id,
+                merchant.area,
+                merchant.rating,
+                item.price,
+                percent,
+                net,
+                score,
+                reasons,
+                paid_before,
+                net <= me.balance,
+            )
+        )
+    catalogue_upis = {m.upi_id.lower() for _, m in rows}
+    usual = usual_place(me, request.keywords, catalogue_upis, request.max_price, below)
+    if usual is not None:
+        named = any(len(k) >= 3 and k in usual.upi_id.split("@")[0] for k in request.keywords)
+        if named or not options:  # a food place that isn't named for the request only fills an empty answer
+            options.append(usual)
     options.sort(key=lambda o: (-o.score, o.net))
     limit = int(deals_config()["chat"]["options_per_reply"])
     affordable = [o for o in options if o.affordable]
@@ -252,6 +365,17 @@ class Reply:
     options: list[dict[str, Any]]
     over_budget: bool
     needs_location: bool = False
+
+
+def spending_note(me: Profile) -> str | None:
+    """Said plainly, by code, when this month's spending is already above a usual month."""
+    if not me.over_usual or me.usual_month is None:
+        return None
+    more = me.spent_this_month - me.usual_month
+    return (
+        f"Heads up: you've spent {rupees(me.spent_this_month)} at shops and on food this month, {rupees(more)} more "
+        "than a usual month. Skipping this one is fine too."
+    )
 
 
 def _template(
@@ -353,8 +477,8 @@ async def chat(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, text
             "over_budget": over_budget,
             "options": [
                 {
-                    "item": o.item.name,
-                    "shop": o.merchant.name,
+                    "item": o.item,
+                    "shop": "one of your usual places" if o.kind == "usual" else o.merchant,
                     "price": rupees(o.price),
                     "price_after_discount": rupees(o.net) if o.discount else None,
                     "discount": f"{o.discount}%" if o.discount else None,
@@ -364,6 +488,9 @@ async def chat(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, text
             ],
         }
         reply_text, written_by = await ai.word_reply(llm, facts, template)
+    note = spending_note(me) if options else None
+    if note:
+        reply_text = f"{reply_text} {note}"
 
     shown = [o.as_dict() for o in options]
     session.add(_new_message(customer_id, "customer", text[:500], request={**request.as_dict(), "read_by": read_by}))
@@ -386,9 +513,11 @@ async def chat(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, text
         str(customer_id),
         after={
             "request": request.as_dict(),
-            "items": [o["item_id"] for o in shown],
+            "items": [o["item_id"] or o["upi_id"] for o in shown],
             "reasons": [o["reasons"] for o in shown],
+            "kinds": [o["kind"] for o in shown],
             "over_budget": over_budget,
+            "spending_note": note is not None,
             "read_by": read_by,
             "written_by": written_by,
         },

@@ -14,6 +14,17 @@ chat:
   options_per_reply: 3
   keep_days: 30 # chat history is deleted after this, or at once when the consent is withdrawn
 
+# How options are ranked for a customer. Merchants can't pay to be shown; an approved discount is the only thing a
+# merchant controls, and it adds at most discount_max points (a match is worth 40).
+ranking:
+  match: 40 # per word of the request an item matches
+  paid_before: 15 # a shop the customer has paid
+  same_area: 10 # in the area they chose
+  rating: 4 # per rating star
+  discount_per_percent: 0.5
+  discount_max: 5
+  usual_place: 20 # extra for a place they pay often, outside the catalogue
+
 # Discounts a merchant offers. One needs a second admin's approval before customers see it.
 discounts:
   max_percent: 50

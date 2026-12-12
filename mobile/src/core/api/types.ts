@@ -147,11 +147,12 @@ export type Insights = {
 };
 
 export type DealOption = {
-  item_id: string;
+  kind: "catalogue" | "usual"; // usual: a place they pay often, outside the catalogue
+  item_id: string | null;
   item: string;
   merchant: string;
   upi_id: string;
-  area: string;
+  area: string | null;
   rating: number | null;
   price: number; // paise, before discount
   discount_percent: number;

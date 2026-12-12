@@ -177,7 +177,10 @@ export default function DealsScreen() {
           onPress={() => act("clear", () => api<void>("/v1/deals/chat", { method: "DELETE", auth: true }))}
         />
       )}
-      <Body muted>Suggestions use your wallet balance, usual spending and the shops you&apos;ve paid. Switch them off in Privacy and consents.</Body>
+      <Body muted>
+        Suggestions are ranked for you, from your wallet balance, usual spending and the shops you&apos;ve paid. Shops
+        can&apos;t pay to appear here. Switch suggestions off in Privacy and consents.
+      </Body>
     </Screen>
   );
 }
@@ -206,7 +209,7 @@ function Reply({ message }: { message: DealMessage }) {
     <View style={{ gap: 8 }}>
       <Bubble text={message.text} />
       {message.options.map((o) => (
-        <OptionCard key={o.item_id} option={o} />
+        <OptionCard key={o.item_id ?? o.upi_id} option={o} />
       ))}
     </View>
   );
@@ -216,10 +219,9 @@ function OptionCard({ option }: { option: DealOption }) {
   const rupees = (option.net_price / 100).toFixed(option.net_price % 100 === 0 ? 0 : 2);
   return (
     <Card>
+      {option.kind === "usual" && <Text style={{ color: colors.primary, fontWeight: "600" }}>One of your usual places</Text>}
       <Text style={{ fontSize: 16, fontWeight: "600", color: colors.text }}>{option.item}</Text>
-      <Body muted>
-        {option.merchant} · {option.area}
-      </Body>
+      <Body muted>{option.area ? `${option.merchant} · ${option.area}` : option.merchant}</Body>
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
         <Text style={{ fontSize: 20, fontWeight: "700", color: colors.text }}>{formatRupees(option.net_price)}</Text>
         {option.discount_percent > 0 && (
@@ -227,7 +229,7 @@ function OptionCard({ option }: { option: DealOption }) {
         )}
         {option.discount_percent > 0 && <Text style={{ color: colors.success, fontWeight: "600" }}>{option.discount_percent}% off</Text>}
       </View>
-      {option.reasons.length > 0 && <Body muted>{option.reasons.join(" · ")}</Body>}
+      {option.reasons.length > 0 && <Body muted>{`Why this? ${option.reasons.join(" · ")}`}</Body>}
       {!option.affordable && <Message tone="error">More than your wallet balance. Add money to order this.</Message>}
       <Button
         title={option.affordable ? `Pay ${formatRupees(option.net_price)}` : "Add money"}

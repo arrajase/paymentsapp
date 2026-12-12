@@ -210,7 +210,8 @@ thresholds are in `config/insights.yaml`; see `docs/compliance/ai-governance.md`
 
 The deals assistant is in the app under **Deals assistant**: turn on personalised offers, pick a city and area, and
 ask in your own words ("I'm craving cakes", "dinner under ₹300", "something cheaper"). It suggests up to three items
-from the demo merchants in `config/demo_merchants.yaml` that fit your wallet balance and usual spending; **Pay**
+from the demo merchants in `config/demo_merchants.yaml`, or a place you already pay often, that fit your wallet
+balance and usual spending. Shops can't pay to rank higher, and if you've spent more than usual this month it says so; **Pay**
 opens the normal Pay screen with the shop's UPI ID and price filled in. Load the merchants once with
 `uv run python -m paymentsapp.cli seed-demo-merchants` from `backend/` (it creates them at the mock bank too; set `DEMO_MERCHANT_PASSWORD` first).
 Merchant discounts are proposed and approved on the admin website's **Merchants** page. Chat limits and locations

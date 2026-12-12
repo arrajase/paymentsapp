@@ -3,11 +3,13 @@
 without an AI model, ranking against the wallet, the audit trail, limits, and deletion when the consent goes."""
 
 import json
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_insights import StatementBank, bank, client, model  # noqa: F401
 from test_onboarding import Phone
@@ -16,6 +18,7 @@ from test_payments_out import funded, pay
 from paymentsapp.modules.audit.models import AuditEntry
 from paymentsapp.modules.deals import assistant, catalogue
 from paymentsapp.modules.deals.models import CustomerLocation, DealMessage
+from paymentsapp.modules.payments.models import Payment
 
 
 class DealsModel:
@@ -214,3 +217,59 @@ async def test_limits_and_turning_offers_off(
     assert await session.scalar(select(func.count()).select_from(DealMessage)) == 0
     assert await session.scalar(select(func.count()).select_from(CustomerLocation)) == 0
     assert (await client.get("/v1/deals", headers=phone.auth)).json()["enabled"] is False
+
+
+async def test_a_usual_place_outside_the_catalogue(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    bank: StatementBank,
+    no_model: None,
+) -> None:
+    phone = await ready(client, session, bank, 50_000)
+    bank.accounts["cakecorner@okmockbank"] = ("Cake Corner", "INR")
+    for amount in (15_000, 13_000):
+        paid = await pay(client, phone, {"kind": "merchant", "amount": amount, "payee_upi_id": "cakecorner@okmockbank"})
+        assert paid.status_code == 201, paid.text
+    reply = await ask(client, phone, "cake")
+    usual = next(o for o in reply["options"] if o["kind"] == "usual")
+    assert usual["upi_id"] == "cakecorner@okmockbank" and usual["item_id"] is None
+    assert usual["net_price"] == 14_000 and "You've paid here 2 times" in usual["reasons"]
+    assert "cakecorner" not in json.dumps((await ask(client, phone, "biryani"))["options"])  # not a biryani place
+
+
+async def test_spending_more_than_usual_is_said_plainly(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    bank: StatementBank,
+    no_model: None,
+) -> None:
+    phone = await ready(client, session, bank, 50_000)
+    bank.accounts["beantheory@okmockbank"] = ("Bean Theory Cafe", "INR")
+
+    async def pay_cafe(amount: int) -> str:
+        paid = await pay(client, phone, {"kind": "merchant", "amount": amount, "payee_upi_id": "beantheory@okmockbank"})
+        assert paid.status_code == 201, paid.text
+        return str(paid.json()["id"])
+
+    last_month = [await pay_cafe(5_000), await pay_cafe(5_000)]
+    await session.execute(
+        update(Payment)
+        .where(Payment.id.in_([uuid.UUID(i) for i in last_month]))
+        .values(completed_at=datetime.now(UTC) - timedelta(days=35))
+    )
+    await session.commit()
+    calm = await ask(client, phone, "cake")
+    assert "Heads up" not in calm["text"]
+
+    await pay_cafe(12_000)  # this month: ₹120 against a usual ₹100
+    reply = await ask(client, phone, "cake")
+    assert reply["options"] and "Heads up: you've spent ₹120 at shops and on food this month, ₹20 more" in reply["text"]
+    assert "Skipping this one is fine too." in reply["text"]
+
+
+def test_a_discount_cannot_buy_the_top_spot() -> None:
+    weights = catalogue.deals_config()["ranking"]
+    assert (
+        weights["discount_per_percent"] * catalogue.deals_config()["discounts"]["max_percent"] > weights["discount_max"]
+    )
+    assert weights["discount_max"] < weights["paid_before"] < weights["match"]

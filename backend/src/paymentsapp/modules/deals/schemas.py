@@ -25,11 +25,12 @@ class LocationIn(BaseModel):
 
 
 class OptionOut(BaseModel):
-    item_id: UUID
+    kind: Literal["catalogue", "usual"] = "catalogue"  # usual: a place they pay often, outside the catalogue
+    item_id: UUID | None
     item: str
     merchant: str
     upi_id: str  # pay this with the normal Pay flow
-    area: str
+    area: str | None
     rating: float | None
     price: int  # paise, before discount
     discount_percent: int
