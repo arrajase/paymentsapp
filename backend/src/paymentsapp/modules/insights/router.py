@@ -27,6 +27,7 @@ from paymentsapp.modules.statements.rules import get_insights_config
 from paymentsapp.modules.upi.models import UpiLink
 
 router = APIRouter(prefix="/v1/insights", tags=["customer"])
+BANK_WAIT_SECONDS = 5.0  # the screen shows "pending" rather than wait longer on the bank
 
 
 async def _bank(session: AsyncSession, customer_id: uuid.UUID) -> BankOut:
@@ -59,7 +60,7 @@ async def _view(session: AsyncSession, customer: CurrentCustomer, *, first_run: 
     pending = await statements.open_consent(session, customer_id)
     if pending is not None:
         became_active = pending.status == "pending"
-        await statements.refresh_consent(session, pending, customer.actor)
+        await statements.refresh_consent(session, pending, customer.actor, wait=BANK_WAIT_SECONDS)
         became_active = became_active and pending.status == "active"
         await session.commit()
     else:

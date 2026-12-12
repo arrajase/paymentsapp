@@ -15,6 +15,7 @@ from test_insights import StatementBank, bank, client, model  # noqa: F401
 from test_onboarding import Phone
 from test_payments_out import funded, pay
 
+from paymentsapp.integrations.llm.base import LLMError, ToolCall, ToolTurn
 from paymentsapp.modules.audit.models import AuditEntry
 from paymentsapp.modules.deals import assistant, catalogue
 from paymentsapp.modules.deals.models import CustomerLocation, DealMessage
@@ -40,6 +41,9 @@ class DealsModel:
     async def complete_json(self, *, system: str, user: str, schema: dict[str, Any], name: str) -> dict[str, Any]:
         self.calls.append({"name": name, "data": json.loads(user), "schema": schema})
         return dict(self.request) if name == "deal_request" else {"reply": self.reply}
+
+    async def call_tools(self, *, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ToolTurn:
+        raise LLMError("no tool calling")  # the agent is unavailable: the plain pipeline answers
 
     async def check(self) -> None:
         return None
@@ -273,3 +277,127 @@ def test_a_discount_cannot_buy_the_top_spot() -> None:
         weights["discount_per_percent"] * catalogue.deals_config()["discounts"]["max_percent"] > weights["discount_max"]
     )
     assert weights["discount_max"] < weights["paid_before"] < weights["match"]
+
+
+# ---- The agent -------------------------------------------------------------------------------------------------
+
+
+Step = Any  # a function of the messages so far, returning the model's next ToolTurn
+
+
+def call(name: str, **arguments: Any) -> ToolTurn:
+    return ToolTurn([ToolCall(f"call_{name}", name, arguments)])
+
+
+def last_result(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    return dict(json.loads(messages[-1]["content"]))
+
+
+def find(*keywords: str, max_price: int | None = None) -> Step:
+    return lambda _: call(
+        "find_food", keywords=list(keywords), max_price=max_price, cheaper_than=None, near_me_only=False
+    )
+
+
+class AgentModel:
+    """A scripted model: each call_tools returns the next step."""
+
+    model = "fake-agent"
+
+    def __init__(self, *steps: Step) -> None:
+        self.steps = list(steps)
+        self.seen: list[list[dict[str, Any]]] = []
+
+    async def call_tools(self, *, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ToolTurn:
+        self.seen.append(json.loads(json.dumps(messages)))
+        if not self.steps:
+            raise LLMError("script finished")
+        return self.steps.pop(0)(messages)  # type: ignore[no-any-return]
+
+    async def complete_json(self, *, system: str, user: str, schema: dict[str, Any], name: str) -> dict[str, Any]:
+        raise LLMError("not used")
+
+    async def check(self) -> None:
+        return None
+
+
+def use(monkeypatch: pytest.MonkeyPatch, model: AgentModel) -> None:
+    async def llm(_: AsyncSession) -> AgentModel:
+        return model
+
+    monkeypatch.setattr(assistant, "get_llm", llm)
+
+
+async def test_the_agent_searches_then_answers_with_its_own_picks(
+    client: httpx.AsyncClient, session: AsyncSession, bank: StatementBank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone = await ready(client, session, bank)
+
+    def pick(messages: list[dict[str, Any]]) -> ToolTurn:
+        options = last_result(messages)["options"]
+        eggless = next(o for o in options if "eggless" in o["tags"] or "cupcake" in o["tags"])
+        return call("answer", text=f"Try the {eggless['item']} for {eggless['price']}!", option_ids=[eggless["id"]])
+
+    model = AgentModel(find("cake"), pick)
+    use(monkeypatch, model)
+    reply = await ask(client, phone, "craving cake, I'm on 9876543210")
+    assert reply["written_by"] == "ai" and reply["text"].startswith("Try the ")
+    assert len(reply["options"]) == 1 and reply["options"][0]["upi_id"].endswith("@okmockbank")
+    sent = json.dumps(model.seen)
+    assert "9876543210" not in sent and "@okmockbank" not in sent  # redacted message; no UPI IDs to the model
+
+    message = await session.scalar(select(DealMessage).where(DealMessage.role == "assistant"))
+    assert message is not None and message.prompt_version == "deals-agent-2026-12-12"
+    audit = await session.scalar(select(AuditEntry).where(AuditEntry.action == "deals.options_shown"))
+    assert audit is not None and audit.after is not None and audit.after["request"]["steps"] == ["find_food", "answer"]
+
+
+async def test_a_bad_answer_goes_back_to_the_agent_to_fix(
+    client: httpx.AsyncClient, session: AsyncSession, bank: StatementBank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone = await ready(client, session, bank)
+    errors: list[dict[str, Any]] = []
+
+    def fixed(messages: list[dict[str, Any]]) -> ToolTurn:
+        errors.append(last_result(messages))
+        return call("answer", text="Here are two cakes you'll like.", option_ids=["o1", "o2"])
+
+    model = AgentModel(
+        find("cake"),
+        lambda _: call("answer", text="Only ₹5 today!", option_ids=["o1", "o99"]),
+        fixed,
+    )
+    use(monkeypatch, model)
+    reply = await ask(client, phone, "cake")
+    assert reply["text"] == "Here are two cakes you'll like." and len(reply["options"]) == 2
+    assert "numbers not in the facts: 5" in errors[0]["problems"] and "unknown option ids: o99" in errors[0]["problems"]
+
+
+async def test_follow_ups_see_the_conversation(
+    client: httpx.AsyncClient, session: AsyncSession, bank: StatementBank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone = await ready(client, session, bank)
+    first = AgentModel(find("cake"), lambda _: call("answer", text="A few cakes for you.", option_ids=["o1", "o2"]))
+    use(monkeypatch, first)
+    shown = (await ask(client, phone, "cakes please"))["options"]
+
+    def answer_from_history(messages: list[dict[str, Any]]) -> ToolTurn:
+        earlier = messages[1]["content"]
+        assert messages[0] == {"role": "user", "content": "cakes please"} and "[Cards shown: " in earlier
+        price = earlier.split(", ")[1].split(";")[0].rstrip("]")
+        return call("answer", text=f"The first one is {price}.", option_ids=[])
+
+    second = AgentModel(answer_from_history)
+    use(monkeypatch, second)
+    reply = await ask(client, phone, "how much was the first one?")
+    assert reply["options"] == [] and reply["text"].startswith("The first one is ₹")
+    assert str(shown[0]["net_price"] // 100) in reply["text"].replace(",", "")
+
+
+async def test_an_agent_that_never_answers_falls_back(
+    client: httpx.AsyncClient, session: AsyncSession, bank: StatementBank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone = await ready(client, session, bank)
+    use(monkeypatch, AgentModel(*[lambda _: call("my_budget")] * 6))
+    reply = await ask(client, phone, "cakes")
+    assert reply["written_by"] == "template" and len(reply["options"]) == 3

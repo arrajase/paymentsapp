@@ -6,7 +6,7 @@ from typing import Any
 
 import openai
 
-from paymentsapp.integrations.llm.base import LLMError
+from paymentsapp.integrations.llm.base import LLMError, ToolCall, ToolTurn
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +46,46 @@ class OpenAIProvider:
         if not isinstance(parsed, dict):
             raise LLMError("answer was not a JSON object")
         return parsed
+
+    async def call_tools(self, *, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> ToolTurn:
+        # Plain dicts in the Chat Completions shape; the SDK's TypedDicts add nothing here.
+        chat: Any = [{"role": "system", "content": system}, *messages]
+        specs: Any = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "parameters": t["parameters"],
+                    "strict": True,
+                },
+            }
+            for t in tools
+        ]
+        try:
+            response = await self._client.chat.completions.create(
+                model=self._model,
+                messages=chat,
+                tools=specs,
+                tool_choice="required",
+                parallel_tool_calls=False,
+            )
+        except openai.OpenAIError as exc:
+            log.warning("OpenAI request failed", extra={"error": type(exc).__name__})
+            raise LLMError(type(exc).__name__) from None
+        choice = response.choices[0] if response.choices else None
+        if choice is None or choice.message.refusal:
+            raise LLMError("no usable answer")
+        calls = []
+        for call in choice.message.tool_calls or []:
+            if call.type != "function":
+                continue
+            try:
+                arguments = json.loads(call.function.arguments or "{}")
+            except ValueError:
+                raise LLMError("tool arguments were not JSON") from None
+            calls.append(ToolCall(call.id, call.function.name, arguments if isinstance(arguments, dict) else {}))
+        return ToolTurn(calls, choice.message.content)
 
     async def check(self) -> None:
         try:

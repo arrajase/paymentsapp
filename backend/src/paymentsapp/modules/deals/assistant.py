@@ -26,9 +26,12 @@ from typing import Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from paymentsapp.ai.agents import deals_agent as agent
 from paymentsapp.ai.agents import deals_recommender as ai
+from paymentsapp.ai.guardrails.pii_redaction import redact
 from paymentsapp.core.crypto import get_cipher
 from paymentsapp.core.errors import AppError
+from paymentsapp.integrations.llm.base import LLMProvider
 from paymentsapp.integrations.registry import get_llm
 from paymentsapp.modules.audit.service import Actor, record
 from paymentsapp.modules.compliance.limits import IST, rupees
@@ -183,6 +186,7 @@ class Option:
     reasons: list[str]
     paid_before: bool
     affordable: bool
+    tags: list[str] = field(default_factory=list)  # for the agent: eggless, chocolate...
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -273,7 +277,12 @@ def _relevance(item: MerchantItem, keywords: list[str]) -> int:
 
 
 async def rank(
-    session: AsyncSession, request: ai.Request, where: CustomerLocation, me: Profile, below: int | None
+    session: AsyncSession,
+    request: ai.Request,
+    where: CustomerLocation,
+    me: Profile,
+    below: int | None,
+    limit: int | None = None,
 ) -> tuple[list[Option], bool]:
     """The best options and whether every match costs more than the wallet holds."""
     rows = (
@@ -339,6 +348,7 @@ async def rank(
                 reasons,
                 paid_before,
                 net <= me.balance,
+                list(item.tags),
             )
         )
     catalogue_upis = {m.upi_id.lower() for _, m in rows}
@@ -348,7 +358,7 @@ async def rank(
         if named or not options:  # a food place that isn't named for the request only fills an empty answer
             options.append(usual)
     options.sort(key=lambda o: (-o.score, o.net))
-    limit = int(deals_config()["chat"]["options_per_reply"])
+    limit = limit or int(deals_config()["chat"]["options_per_reply"])
     affordable = [o for o in options if o.affordable]
     if affordable:
         return affordable[:limit], False
@@ -412,53 +422,142 @@ def message_text(message: DealMessage) -> str:
     return get_cipher().decrypt(message.text_encrypted, _text_context(message.id))
 
 
-def _new_message(customer_id: uuid.UUID, role: str, text: str, **fields: Any) -> DealMessage:
-    message = DealMessage(id=uuid.uuid4(), customer_id=customer_id, role=role, text_encrypted="", **fields)
+def _new_message(customer_id: uuid.UUID, role: str, text: str, at: datetime, **fields: Any) -> DealMessage:
+    # created_at is set here, not by the database: both turns share one transaction, whose now() is the same, and
+    # the chat must list the customer's message before the reply.
+    message = DealMessage(
+        id=uuid.uuid4(), customer_id=customer_id, role=role, text_encrypted="", created_at=at, **fields
+    )
     message.text_encrypted = get_cipher().encrypt(text, _text_context(message.id))
     return message
 
 
-async def chat(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, text: str) -> Reply:
-    await require_enabled(session, customer_id)
-    cfg = deals_config()["chat"]
-    recent_count = await session.scalar(
-        select(func.count()).where(
-            DealMessage.customer_id == customer_id,
-            DealMessage.role == "customer",
-            DealMessage.created_at > _now() - timedelta(hours=1),
-        )
-    )
-    if (recent_count or 0) >= int(cfg["messages_per_hour"]):
-        raise AppError(
-            "RATE_LIMITED",
-            "that's a lot of questions; try again in a little while",
-            429,
-            headers={"Retry-After": "600"},
-        )
-    where = await get_location(session, customer_id)
-    if where is None:
-        raise AppError("LOCATION_REQUIRED", "choose your city and area first", status_code=409)
+@dataclass
+class Turn:
+    """What one customer message produced, by either path."""
 
-    history = await _recent(session, customer_id, int(cfg["history_messages"]))
+    text: str
+    options: list[dict[str, Any]]
+    request: dict[str, Any]  # kept on the customer's message, so a follow-up can build on it
+    written_by: str
+    prompt_version: str | None
+    over_budget: bool
+
+
+def _card_line(option: dict[str, Any]) -> str:
+    shop = "one of your usual places" if option.get("kind") == "usual" else option["merchant"]
+    return f"{option['item']} at {shop}, {rupees(int(option['net_price']))}"
+
+
+def _model_view(option_id: str, o: Option) -> dict[str, Any]:
+    """An option as the agent sees it: formatted figures, no UPI ID."""
+    return {
+        "id": option_id,
+        "item": o.item,
+        "shop": "one of your usual places" if o.kind == "usual" else o.merchant,
+        "area": o.area,
+        "tags": o.tags,
+        "rating": o.rating,
+        "price": rupees(o.price),
+        "discount": f"{o.discount}%" if o.discount else None,
+        "price_after_discount": rupees(o.net) if o.discount else None,
+        "reasons": o.reasons,
+        "fits_wallet": o.affordable,
+    }
+
+
+async def _agent_turn(
+    session: AsyncSession,
+    llm: LLMProvider,
+    text: str,
+    history: list[DealMessage],
+    where: CustomerLocation,
+    me: Profile,
+    words: set[str],
+) -> Turn | None:
+    """The AI agent holds the conversation; code does the searching and checks its answer (deals_agent.py)."""
+    counter = iter(range(1, 1000))
+
+    async def find(req: agent.FindRequest) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        request = ai.Request("find", req.keywords, req.max_price, False, req.near_me_only)
+        below = req.cheaper_than * 100 if req.cheaper_than else None
+        options, _ = await rank(session, request, where, me, below, limit=5) if req.keywords else ([], False)
+        ids = [f"o{next(counter)}" for _ in options]
+        return [_model_view(i, o) for i, o in zip(ids, options, strict=True)], {
+            i: o.as_dict() for i, o in zip(ids, options, strict=True)
+        }
+
+    async def budget() -> dict[str, Any]:
+        return {
+            "wallet_balance": rupees(me.balance),
+            "usual_payment": rupees(me.typical) if me.typical else None,
+            "spent_this_month": rupees(me.spent_this_month),
+            "usual_month": rupees(me.usual_month) if me.usual_month else None,
+            "spending_more_than_usual": me.over_usual,
+        }
+
+    past: list[dict[str, Any]] = []
+    earlier_cards: list[str] = []
+    for m in history:
+        content = message_text(m)
+        if m.role == "customer":
+            past.append({"role": "user", "content": redact(content)})
+        else:
+            cards = [_card_line(o) for o in m.options or []]
+            earlier_cards += cards
+            past.append(
+                {"role": "assistant", "content": content + (f" [Cards shown: {'; '.join(cards)}]" if cards else "")}
+            )
+    result = await agent.run(
+        llm,
+        agent.Tools(find, budget),
+        message=text,
+        history=past,
+        vocabulary=words,
+        city=where.city,
+        area=where.area,
+        known_figures="\n".join(earlier_cards),
+    )
+    if result is None:
+        return None
+    return Turn(
+        result.text,
+        result.options,
+        {"intent": "agent", "keywords": result.keywords, "steps": result.steps, "read_by": f"ai:{llm.model}"},
+        f"ai:{llm.model}"[:80],
+        agent.PROMPT_VERSION,
+        any(not o["affordable"] for o in result.options),
+    )
+
+
+async def _pipeline_turn(
+    session: AsyncSession,
+    llm: LLMProvider | None,
+    text: str,
+    history: list[DealMessage],
+    where: CustomerLocation,
+    me: Profile,
+    words: set[str],
+) -> Turn:
+    """Without the agent: read the message (model or keywords), rank, and word the reply (model or template)."""
     previous_customer = next(
         (m for m in reversed(history) if m.role == "customer" and m.request and m.request.get("keywords")), None
     )
     previous_reply = next((m for m in reversed(history) if m.role == "assistant" and m.options), None)
-    words = await vocabulary(session, where.city)
-    llm = await get_llm(session)
-    request, read_by = await ai.understand(llm, text, previous_customer.request if previous_customer else None, words)
+    prior_request = None
+    if previous_customer and previous_customer.request:
+        prior_request = {k: previous_customer.request.get(k) for k in ("keywords", "max_price")}
+    request, read_by = await ai.understand(llm, text, prior_request, words)
 
     below = None
-    if request.intent == "refine" and previous_customer is not None and previous_customer.request:
-        prior = previous_customer.request
-        request.keywords = request.keywords or list(prior.get("keywords") or [])
-        if request.max_price is None and isinstance(prior.get("max_price"), int):
-            request.max_price = prior["max_price"]
+    if request.intent == "refine" and prior_request is not None:
+        request.keywords = request.keywords or list(prior_request.get("keywords") or [])
+        if request.max_price is None and isinstance(prior_request.get("max_price"), int):
+            request.max_price = prior_request["max_price"]
         if request.cheaper and previous_reply and previous_reply.options:
             below = min(int(o["net_price"]) for o in previous_reply.options)
         request.intent = "find"
 
-    me = await profile(session, customer_id)
     options: list[Option] = []
     over_budget = False
     if request.intent == "find" and request.keywords:
@@ -488,20 +587,60 @@ async def chat(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, text
             ],
         }
         reply_text, written_by = await ai.word_reply(llm, facts, template)
-    note = spending_note(me) if options else None
-    if note:
-        reply_text = f"{reply_text} {note}"
+    used_model = written_by != ai.TEMPLATE or read_by != ai.TEMPLATE
+    return Turn(
+        reply_text,
+        [o.as_dict() for o in options],
+        {**request.as_dict(), "read_by": read_by},
+        written_by,
+        ai.PROMPT_VERSION if used_model else None,
+        over_budget,
+    )
 
-    shown = [o.as_dict() for o in options]
-    session.add(_new_message(customer_id, "customer", text[:500], request={**request.as_dict(), "read_by": read_by}))
-    await session.flush()
+
+async def chat(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, text: str) -> Reply:
+    await require_enabled(session, customer_id)
+    cfg = deals_config()["chat"]
+    recent_count = await session.scalar(
+        select(func.count()).where(
+            DealMessage.customer_id == customer_id,
+            DealMessage.role == "customer",
+            DealMessage.created_at > _now() - timedelta(hours=1),
+        )
+    )
+    if (recent_count or 0) >= int(cfg["messages_per_hour"]):
+        raise AppError(
+            "RATE_LIMITED",
+            "that's a lot of questions; try again in a little while",
+            429,
+            headers={"Retry-After": "600"},
+        )
+    where = await get_location(session, customer_id)
+    if where is None:
+        raise AppError("LOCATION_REQUIRED", "choose your city and area first", status_code=409)
+
+    history = await _recent(session, customer_id, int(cfg["history_messages"]))
+    words = await vocabulary(session, where.city)
+    me = await profile(session, customer_id)
+    llm = await get_llm(session)
+    turn = await _agent_turn(session, llm, text, history, where, me, words) if llm is not None else None
+    if turn is None:
+        turn = await _pipeline_turn(session, llm, text, history, where, me, words)
+
+    # Said by code, whatever the model wrote: not buying is a fine answer too.
+    note = spending_note(me) if turn.options else None
+    reply_text = f"{turn.text} {note}" if note else turn.text
+
+    asked_at = _now()
+    session.add(_new_message(customer_id, "customer", text[:500], asked_at, request=turn.request))
     assistant = _new_message(
         customer_id,
         "assistant",
         reply_text,
-        options=shown,
-        written_by=written_by,
-        prompt_version=ai.PROMPT_VERSION if written_by != ai.TEMPLATE or read_by != ai.TEMPLATE else None,
+        asked_at + timedelta(milliseconds=1),
+        options=turn.options,
+        written_by=turn.written_by,
+        prompt_version=turn.prompt_version,
     )
     session.add(assistant)
     await session.flush()
@@ -512,18 +651,19 @@ async def chat(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, text
         "customer",
         str(customer_id),
         after={
-            "request": request.as_dict(),
-            "items": [o["item_id"] or o["upi_id"] for o in shown],
-            "reasons": [o["reasons"] for o in shown],
-            "kinds": [o["kind"] for o in shown],
-            "over_budget": over_budget,
+            "request": {k: v for k, v in turn.request.items() if k != "read_by"},
+            "items": [o["item_id"] or o["upi_id"] for o in turn.options],
+            "reasons": [o["reasons"] for o in turn.options],
+            "kinds": [o["kind"] for o in turn.options],
+            "over_budget": turn.over_budget,
             "spending_note": note is not None,
-            "read_by": read_by,
-            "written_by": written_by,
+            "read_by": turn.request.get("read_by"),
+            "written_by": turn.written_by,
+            "prompt_version": turn.prompt_version,
         },
     )
     await session.commit()
-    return Reply(assistant, reply_text, shown, over_budget)
+    return Reply(assistant, reply_text, turn.options, turn.over_budget)
 
 
 async def history(session: AsyncSession, customer_id: uuid.UUID) -> list[DealMessage]:

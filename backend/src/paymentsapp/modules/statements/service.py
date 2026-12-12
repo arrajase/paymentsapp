@@ -8,6 +8,7 @@ linked bank account's statement into one shape, categorised.
 - When the consent ends, its bank lines are deleted; when the AI insights consent is withdrawn, everything is.
 """
 
+import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
@@ -310,8 +311,11 @@ async def _end(session: AsyncSession, row: StatementConsent, reason: str, actor:
     await record(session, actor, "statements.consent_ended", "customer", str(row.customer_id), after={"reason": reason})
 
 
-async def refresh_consent(session: AsyncSession, row: StatementConsent, actor: Actor) -> None:
-    """Bring a pending or active consent in line with the bank. Joins the caller's transaction."""
+async def refresh_consent(
+    session: AsyncSession, row: StatementConsent, actor: Actor, *, wait: float | None = None
+) -> None:
+    """Bring a pending or active consent in line with the bank. Joins the caller's transaction. With `wait`, gives
+    up after that many seconds (a screen mustn't hang on a slow bank); the webhook and the worker catch up later."""
     if row.status == "ended":
         return
     if row.expires_at <= _now():
@@ -319,8 +323,8 @@ async def refresh_consent(session: AsyncSession, row: StatementConsent, actor: A
         return
     bank = await get_payment_provider(session)
     try:
-        consent = await bank.get_consent(row.consent_id)
-    except BankError:
+        consent = await asyncio.wait_for(bank.get_consent(row.consent_id), wait)
+    except (BankError, TimeoutError):
         return  # checked again next time
     if consent.status == ConsentStatus.ACTIVE and row.status == "pending":
         row.status = "active"
