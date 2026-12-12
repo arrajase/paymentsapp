@@ -158,7 +158,9 @@ async def seed_plugins(session: AsyncSession, settings: Settings | None = None) 
             for f in spec.config
             if f.env and env_values.get(f.env.upper()) not in (None, "")
         }
-        setting = PluginSetting(key=key, mode=modes[0], enabled=True, config=config, version=1, updated_by="system")
+        setting = PluginSetting(
+            key=key, mode=modes[0], enabled=spec.seed_enabled, config=config, version=1, updated_by="system"
+        )
         session.add(setting)
         await session.flush()
         imported_secrets = []
@@ -183,7 +185,12 @@ async def seed_plugins(session: AsyncSession, settings: Settings | None = None) 
             "plugin.seeded",
             TARGET_PLUGIN,
             key,
-            after={"mode": setting.mode, "enabled": True, "config": config, "secrets_imported": imported_secrets},
+            after={
+                "mode": setting.mode,
+                "enabled": setting.enabled,
+                "config": config,
+                "secrets_imported": imported_secrets,
+            },
         )
         created.append(key)
     await session.flush()

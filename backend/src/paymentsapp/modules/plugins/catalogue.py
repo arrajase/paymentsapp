@@ -28,6 +28,7 @@ class PluginSpec:
     modes: tuple[str, ...]
     config: tuple[FieldSpec, ...]
     secrets: tuple[FieldSpec, ...]
+    seed_enabled: bool = True  # False: seed-plugins creates it switched off, for an admin to configure first
 
     def config_field(self, name: str) -> FieldSpec | None:
         return next((f for f in self.config if f.name == name), None)
@@ -73,6 +74,7 @@ def load_catalogue(environment: Environment | None = None) -> Catalogue:
             modes=tuple(spec.get("modes", ())),
             config=_fields(spec.get("config")),
             secrets=_fields(spec.get("secrets")),
+            seed_enabled=bool(spec.get("seed_enabled", True)),
         )
         for key, spec in data["plugins"].items()
     }

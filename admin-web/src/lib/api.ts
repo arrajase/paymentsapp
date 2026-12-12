@@ -72,14 +72,25 @@ export async function backend<T>(path: string, init: RequestInit = {}): Promise<
 }
 
 /** Public: whether the sign-in page should ask for an authenticator code. Defaults to asking if unreachable. */
-export async function getSignInOptions(): Promise<{ totp_required: boolean }> {
+export type SignInOptions = { totp_required: boolean; reachable: boolean; backend: string };
+
+/** Whether sign-in needs the authenticator code. If the backend can't be reached, the code is asked for (the safe
+ * default) and reachable says so, so the page can explain instead of silently asking. */
+export async function getSignInOptions(): Promise<SignInOptions> {
   try {
-    const response = await fetch(`${BASE_URL}/admin/v1/auth/options`, { cache: "no-store" });
-    if (response.ok) return (await response.json()) as { totp_required: boolean };
+    // A sleeping free-tier backend takes up to a minute to wake.
+    const response = await fetch(`${BASE_URL}/admin/v1/auth/options`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(70_000),
+    });
+    if (response.ok) {
+      const body = (await response.json()) as { totp_required: boolean };
+      return { totp_required: body.totp_required, reachable: true, backend: BASE_URL };
+    }
   } catch {
     // fall through
   }
-  return { totp_required: true };
+  return { totp_required: true, reachable: false, backend: BASE_URL };
 }
 
 /** Sign-in is the one call made without a token. */

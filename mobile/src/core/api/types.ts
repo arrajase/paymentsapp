@@ -121,3 +121,27 @@ export type AddMoneyStarted = Payment & { approve_at: string | null };
 export type Payee = { upi_id: string; name_masked: string; active: boolean };
 
 export type Recipient = { mobile_masked: string; name_masked: string; can_receive: boolean };
+
+export type InsightCard = {
+  id: string;
+  detector: string;
+  title: string;
+  body: string;
+  facts: { label: string; value: string }[];
+  written_by: "ai" | "template";
+  created_at: string;
+};
+
+export type Insights = {
+  enabled: boolean;
+  notice: { purpose: string; version: string; title: string; summary: string };
+  bank: { status: "none" | "pending" | "active"; upi_id_masked: string | null; approve_at: string | null };
+  last_updated: string | null;
+  summary: {
+    month: string;
+    spend_this_month: number;
+    spend_same_days_last_month: number;
+    categories: { category: string; label: string; amount: number; share: number }[];
+  } | null;
+  cards: InsightCard[];
+};

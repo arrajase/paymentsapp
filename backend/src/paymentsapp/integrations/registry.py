@@ -6,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from paymentsapp.core.config import Environment, get_settings
 from paymentsapp.core.errors import AppError
-from paymentsapp.integrations.bank_gateway import BankEventSource, IssuerProvider, PaymentProvider
+from paymentsapp.integrations.bank_gateway import AAProvider, BankEventSource, IssuerProvider, PaymentProvider
+from paymentsapp.integrations.llm.base import LLMProvider
 from paymentsapp.integrations.messaging.base import MessagingProvider, MessagingUnavailable
 from paymentsapp.integrations.mockbank.client import MockBankClient
 from paymentsapp.modules.plugins.catalogue import get_catalogue
@@ -97,6 +98,12 @@ async def get_issuer(session: AsyncSession) -> IssuerProvider:
     return await _bank_client(session, "issuer")
 
 
+async def get_aa(session: AsyncSession) -> AAProvider:
+    """Customer bank statements under a STATEMENT consent (plan M10). The mock bank stands in for an Account
+    Aggregator."""
+    return await _bank_client(session, "aa")
+
+
 async def get_bank_event_source(session: AsyncSession) -> BankEventSource:
     return await _bank_client(session, "payment")
 
@@ -107,8 +114,39 @@ async def get_bank_website(session: AsyncSession) -> str | None:
     return setting.config.get("base_url") if setting and setting.enabled else None
 
 
+# ---- AI model -----------------------------------------------------------------------------------------------------
+
+OPENAI = "openai"
+_llm: tuple[int, LLMProvider] | None = None
+
+
+async def get_llm(session: AsyncSession) -> LLMProvider | None:
+    """The enabled AI model, or None: then insights use template text, which is always available (plan 7.5)."""
+    global _llm
+    setting = await session.get(PluginSetting, OPENAI)
+    allowed = get_catalogue().allowed.get("llm", {}).get(OPENAI, ())
+    if setting is None or not setting.enabled or setting.mode not in allowed:
+        return None
+    if _llm is not None and _llm[0] == setting.version:
+        return _llm[1]
+    model = str(setting.config.get("model") or "").strip()
+    api_key = await read_secret(session, OPENAI, "api_key")
+    if not model or not api_key:
+        log.error("openai plugin is enabled but has no model or api_key")
+        return None
+    from paymentsapp.integrations.llm.openai_provider import OpenAIProvider
+
+    _llm = (setting.version, OpenAIProvider(api_key, model))
+    return _llm[1]
+
+
 async def close_clients() -> None:
-    global _bank
+    global _bank, _llm
     if _bank is not None:
         await _bank[1].aclose()
         _bank = None
+    if _llm is not None:
+        closer = getattr(_llm[1], "aclose", None)
+        if closer is not None:
+            await closer()
+        _llm = None

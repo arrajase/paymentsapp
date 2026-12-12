@@ -1,0 +1,61 @@
+# Spend insights (plan M10, M11): categories, the merchant rules tried before any AI call, and when each detector
+# fires. Amounts are in paise (50000 = Rs 500). Changing this file needs a reviewed pull request.
+
+version: 1
+
+# Every transaction gets one of these. spend: false keeps it out of spending figures (money moved between the
+# customer's own accounts, or money coming in).
+categories:
+  food_delivery: {label: Food delivery, spend: true}
+  groceries: {label: Groceries, spend: true}
+  dining: {label: Eating out, spend: true}
+  shopping: {label: Shopping, spend: true}
+  travel: {label: Travel, spend: true}
+  fuel: {label: Fuel, spend: true}
+  bills: {label: Bills and utilities, spend: true}
+  mobile_internet: {label: Mobile and internet, spend: true}
+  subscriptions: {label: Subscriptions, spend: true}
+  entertainment: {label: Entertainment, spend: true}
+  health: {label: Health, spend: true}
+  education: {label: Education, spend: true}
+  rent: {label: Rent, spend: true}
+  fees: {label: Fees and charges, spend: true}
+  transfers: {label: Sent to people, spend: true}
+  other: {label: Other, spend: true}
+  wallet_topup: {label: Added to wallet, spend: false}
+  own_transfer: {label: Moved to your bank, spend: false}
+  income: {label: Money in, spend: false}
+
+# Tried in order on the merchant handle (the part of a UPI ID before @) and the bank's narration, lower-cased.
+# The first rule with a matching word wins. Merchants no rule knows are asked of the AI model once, then remembered.
+rules:
+  - {category: food_delivery, words: [swiggy, zomato, eatsure, dunzo]}
+  - {category: groceries, words: [bigbasket, blinkit, zepto, dmart, grocer, kirana, jiomart, instamart]}
+  - {category: dining, words: [restaurant, cafe, coffee, starbucks, mcdonald, domino, pizza, kfc, bakery, dhaba]}
+  - {category: shopping, words: [amazon, flipkart, myntra, ajio, meesho, nykaa, store, mart, shop]}
+  - {category: travel, words: [irctc, uber, ola, rapido, makemytrip, goibibo, redbus, indigo, airline, metro]}
+  - {category: fuel, words: [petrol, fuel, indianoil, iocl, bharatpetroleum, bpcl, hpcl, shell]}
+  - {category: bills, words: [electricity, bescom, tneb, msedcl, water, gas, bbps, billpay, insurance]}
+  - {category: mobile_internet, words: [jio, airtel, vodafone, vi, bsnl, broadband, act, recharge]}
+  - {category: subscriptions, words: [netflix, spotify, prime, hotstar, youtube, gaana, wynk, sonyliv, zee5]}
+  - {category: entertainment, words: [bookmyshow, pvr, inox, cinema, gaming, steam]}
+  - {category: health, words: [pharmacy, apollo, medplus, pharmeasy, 1mg, hospital, clinic, lab, diagnostic]}
+  - {category: education, words: [school, college, university, tuition, byjus, unacademy, coursera, udemy]}
+  - {category: rent, words: [rent, nobroker, landlord, housing]}
+  - {category: fees, words: [fee, charge, penalty, gst, annual]}
+
+detectors:
+  category_spike: {min_increase: 50000, min_percent: 25} # up by at least Rs 500 and 25% on the same days last month
+  category_drop: {min_decrease: 50000, min_percent: 25}
+  recurring: {min_payments: 2, amount_tolerance_percent: 10, min_days_apart: 25, max_days_apart: 35}
+  large_one_off: {multiple_of_typical: 3, min_amount: 100000, within_days: 7, min_history: 5}
+  month_projection: {from_day: 7, min_difference_percent: 10}
+  idle_balance: {min_balance: 100000, idle_days: 30}
+
+# How many cards a customer sees and how long one lasts. A card stays only while its finding is still true: each
+# run replaces cards whose numbers changed and retires those no longer found.
+cards:
+  max_per_run: 4
+  expires_after_days: 30
+  history_days: 120 # how far back transactions are read
+refreshes_per_hour: 3

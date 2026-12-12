@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -21,13 +22,34 @@ from paymentsapp.core.logging import configure_logging
 from paymentsapp.integrations.registry import close_clients
 from paymentsapp.modules.consent.router import router as consent_router
 from paymentsapp.modules.identity.router import router as identity_router
+from paymentsapp.modules.insights.router import router as insights_router
 from paymentsapp.modules.kyc.router import router as kyc_router
+from paymentsapp.modules.plugins.service import seed_plugins
 from paymentsapp.modules.upi.router import router as upi_router
 from paymentsapp.modules.wallet.router import router as wallet_router
+
+log = logging.getLogger(__name__)
+
+
+async def _seed_new_plugins() -> None:
+    """Create settings for plugins added to providers.yaml since the database was set up (for example openai on a
+    deployed database). Existing plugins are left exactly as they are."""
+    from paymentsapp.db.session import get_session
+
+    async for session in get_session():
+        created = await seed_plugins(session)
+        await session.commit()
+        if created:
+            log.info("created settings for new plugins", extra={"plugins": created})
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    if get_settings().database_url is not None:
+        try:
+            await _seed_new_plugins()
+        except Exception:
+            log.exception("could not create settings for new plugins")
     worker: asyncio.Task[None] | None = None
     if get_settings().run_worker_in_api:
         from paymentsapp import worker as background
@@ -72,6 +94,7 @@ def create_app() -> FastAPI:
     app.include_router(consent_router)
     app.include_router(upi_router)
     app.include_router(wallet_router)
+    app.include_router(insights_router)
     app.include_router(webhooks_router)
 
     @app.get("/health", include_in_schema=False)

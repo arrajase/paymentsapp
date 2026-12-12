@@ -490,6 +490,12 @@ Details are in section 8.
 - **Categorisation:** a merchant dictionary and rules come first. An LLM handles unknown merchants, with the narration redacted.
 - **Storage:** encrypted, and purged when consent is withdrawn or expires.
 
+**As built (Phase 5, with M11)**
+- Sources: the customer's successful wallet payments, and, under a `STATEMENT` consent for the default linked UPI ID (requested from the app, approved with the UPI PIN at the bank, covering the past 90 days and the next 180), their bank statement. Bank lines with the app's escrow or operating account are skipped (they are wallet top-ups and withdrawals, already counted).
+- `spend_transactions` holds only date, amount, direction, category and a keyed hash of the merchant: no counterparty or narration text. `merchant_categories` maps that hash to a category, learnt once for all customers.
+- Categories and merchant rules are in `config/insights.yaml`. Order: rules, then the dictionary, then the AI model for unknown merchants (redacted handle and narration only), else `other`, retried once a model is available. Money to another app customer's linked UPI ID is "Sent to people" without the model.
+- The AI model is the `openai` plugin (interface `llm`, mode `live`), seeded switched off; its key is a write-only secret on the admin website. With no model, everything still works on rules and templates.
+
 ### M11: AI spend insights
 **Purpose:** help customers understand their spending from wallet and linked-account data.
 
@@ -505,7 +511,13 @@ Details are in section 8.
 
 **Outputs:** insight cards (for example "Food delivery up 32% vs last month"), a monthly summary, a list of subscriptions, and budget suggestions. The pipeline runs as a nightly batch, plus an on-demand refresh that is rate-limited.
 
-**API:** `GET /v1/insights`, `POST /v1/insights/refresh`, `POST /v1/insights/{id}/feedback`
+**API:** `GET /v1/insights`, `POST /v1/insights/refresh`, `POST /v1/insights/{id}/feedback`, `POST` and `DELETE /v1/insights/bank` (the STATEMENT consent)
+
+**As built (Phase 5)** - a plain code pipeline rather than LangGraph: each step is fixed code with at most one model call, so a graph framework added nothing.
+- Findings come from detectors in `modules/insights/analysis.py`, all in code: category spike or drop against the same days last month, repeat payments and duplicate subscriptions, a large one-off payment, the month-end projection, idle wallet money, and the top category. Thresholds are in `config/insights.yaml`. Each customer's cards differ because their data does.
+- The top four findings by importance (rupee impact, halved for a detector the customer marked not useful) become cards. A card lasts while its finding is true: a run rewrites cards whose numbers changed and retires those no longer found; a disliked card isn't shown again while its numbers stay the same.
+- The model gets only each finding's kind and formatted facts and must copy the figures; every card is checked (numbers, identifiers, banned financial claims, length) and falls back to its template. Each card stores its facts, writer, model and prompt version. See `docs/compliance/ai-governance.md`.
+- Runs: on the first visit, on refresh (3 an hour), and nightly from the worker after 01:00 IST. Withdrawing the AI insights consent deletes the copied transactions, cards, runs and feedback, and ends the STATEMENT consent.
 
 ### M12: AI deals and returns
 **Purpose:** help customers get more value from wallet money within the regulations.

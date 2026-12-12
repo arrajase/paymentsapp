@@ -1,7 +1,9 @@
 # Plugins and the modes each environment may use (plan 3.1).
 # The admin website can switch plugins only within these lists. Changing this file needs a reviewed pull request.
 #
-# Modes: mock (nobody holds money), sandbox (partner's test system), production (partner bank, real money).
+# Modes: mock (nobody holds money), sandbox (partner's test system), production (partner bank, real money),
+# live (a real service that never moves money, such as an AI model).
+# seed_enabled: false means seed-plugins creates the plugin switched off (it needs a secret first).
 
 version: 1
 
@@ -12,6 +14,7 @@ interfaces:
   kyc: PAN, Aadhaar e-KYC, video KYC, CKYC
   screening: Sanctions, PEP and negative lists
   messaging: SMS and email to customers (OTPs and alerts)
+  llm: AI model that writes spend insight cards and categorises unknown merchants (plan M10, M11)
 
 plugins:
   mockbank:
@@ -35,6 +38,15 @@ plugins:
     description: Static sanctions and PEP test lists
     implements: [screening]
     modes: [mock]
+  openai:
+    description: OpenAI model for AI spend insights. Sees only category totals and redacted merchant text (plan 7.5)
+    implements: [llm]
+    modes: [live]
+    seed_enabled: false
+    config:
+      model: {label: Model name (for example gpt-4.1-mini), kind: text}
+    secrets:
+      api_key: {label: OpenAI API key}
   dev_messages:
     description: Development only. Sends nothing; keeps messages in the dev inbox and pushes SMS into a running Android emulator
     implements: [messaging]
@@ -49,6 +61,7 @@ environments:
       kyc: {mock_kyc: [mock]}
       screening: {static_lists: [mock]}
       messaging: {dev_messages: [mock]}
+      llm: {openai: [live]}
   staging:
     allowed:
       issuer: {mockbank: [mock]}
@@ -56,6 +69,7 @@ environments:
       aa: {mockbank: [mock]}
       kyc: {mock_kyc: [mock]}
       screening: {static_lists: [mock]}
+      llm: {openai: [live]}
   production:
     # Empty until a partner bank agreement is signed. With no production-mode issuer, the backend refuses to start
     # in production (plan 3.1: no real money without a licensed partner).

@@ -14,13 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from paymentsapp.core.errors import AppError
 from paymentsapp.integrations.bank_gateway import BankError
-from paymentsapp.integrations.registry import MOCKBANK, ProviderUnavailable, bank_circuit_state, get_bank_client
+from paymentsapp.integrations.llm.base import LLMError
+from paymentsapp.integrations.registry import (
+    MOCKBANK,
+    OPENAI,
+    ProviderUnavailable,
+    bank_circuit_state,
+    get_bank_client,
+    get_llm,
+)
 from paymentsapp.modules.admin.service import AdminContext
 from paymentsapp.modules.bankevents.models import BankEventCursor, BankEventReceipt
 from paymentsapp.modules.plugins.models import PluginHealthCheck, PluginSetting
 
 # Plugins that call a partner over the network. The others run inside the backend, so there's nothing to reach.
-REMOTE = {MOCKBANK}
+REMOTE = {MOCKBANK, OPENAI}
 WAKE_SECONDS = 60.0
 
 
@@ -102,13 +110,25 @@ async def _probe_bank(session: AsyncSession) -> tuple[bool, int | None, str]:
     return True, latency, "reachable, and the API key works"
 
 
+async def _probe_llm(session: AsyncSession) -> tuple[bool, int | None, str]:
+    llm = await get_llm(session)
+    if llm is None:
+        return False, None, "disabled, or missing its model name or API key"
+    started = time.perf_counter()
+    try:
+        await llm.check()
+    except LLMError as exc:
+        return False, None, f"the model or API key was refused ({exc})"
+    return True, round((time.perf_counter() - started) * 1000), f"the API key works and {llm.model} is available"
+
+
 async def check(session: AsyncSession, admin: AdminContext, plugin_key: str) -> PluginHealthCheck:
     setting = await session.get(PluginSetting, plugin_key)
     if setting is None:
         raise AppError("NOT_FOUND", "no such plugin", status_code=404)
     if plugin_key not in REMOTE:
         raise AppError("NOTHING_TO_CHECK", "this plugin runs inside the backend; there is nothing to reach", 409)
-    ok, latency, detail = await _probe_bank(session)
+    ok, latency, detail = await (_probe_llm(session) if plugin_key == OPENAI else _probe_bank(session))
     result = await session.get(PluginHealthCheck, plugin_key)
     if result is None:
         result = PluginHealthCheck(plugin_key=plugin_key)

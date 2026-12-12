@@ -10,8 +10,10 @@ from paymentsapp.modules.bankevents import models as bank_event_models  # noqa: 
 from paymentsapp.modules.consent import models as consent_models  # noqa: F401
 from paymentsapp.modules.controls import models as control_models  # noqa: F401
 from paymentsapp.modules.identity import models as identity_models  # noqa: F401
+from paymentsapp.modules.insights import models as insight_models  # noqa: F401
 from paymentsapp.modules.kyc import models as kyc_models  # noqa: F401
 from paymentsapp.modules.payments import models as payment_models  # noqa: F401
 from paymentsapp.modules.plugins import models as plugin_models  # noqa: F401
+from paymentsapp.modules.statements import models as statement_models  # noqa: F401
 from paymentsapp.modules.upi import models as upi_models  # noqa: F401
 from paymentsapp.modules.wallet import models as wallet_models  # noqa: F401

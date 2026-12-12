@@ -22,7 +22,7 @@ features:
     default: {development: true, staging: true, production: false}
   ai_insights:
     description: AI spend insights (needs the customer's consent)
-    default: {development: false, staging: false, production: false}
+    default: {development: true, staging: false, production: false}
   ai_deals:
     description: AI deals, offers and savings tips
     default: {development: false, staging: false, production: false}

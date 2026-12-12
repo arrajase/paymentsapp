@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { api } from "@/core/api/client";
 import type { Enrolled } from "@/core/api/types";
@@ -41,9 +41,9 @@ export default function Pin() {
         body: {
           enrolment_token: token,
           public_key: publicKey,
-          platform: "android",
+          platform: Platform.OS === "ios" ? "ios" : "android",
           hardware_backed: HARDWARE_BACKED,
-          label: "Android emulator",
+          label: Platform.OS === "ios" ? "iPhone" : "Android phone",
           pin,
           accepted_terms_version: step === "create_account" ? termsVersion : null,
         },

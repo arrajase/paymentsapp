@@ -15,6 +15,7 @@ from paymentsapp.modules.audit.service import Actor, record
 from paymentsapp.modules.consent.models import ConsentRecord
 
 TERMS = "terms_and_privacy"
+AI_INSIGHTS = "ai_insights"
 
 
 @dataclass(frozen=True)
@@ -84,8 +85,16 @@ async def withdraw(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, 
         return
     existing.withdrawn_at = datetime.now(UTC)
     await session.flush()
-    # Purging data held only for this purpose (plan M9) hooks in here once AI insights store data (Phase 5).
+    if purpose == AI_INSIGHTS:
+        # Data held only for this purpose goes with it (plan M9). Imported here: insights builds on consent.
+        from paymentsapp.modules.insights.service import purge
+
+        await purge(session, customer_id, actor)
     await record(session, actor, "consent.withdrawn", "customer", str(customer_id), after={"purpose": purpose})
+
+
+async def is_granted(session: AsyncSession, customer_id: uuid.UUID, purpose: str) -> bool:
+    return await _active(session, customer_id, purpose) is not None
 
 
 @dataclass(frozen=True)

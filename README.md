@@ -14,16 +14,16 @@ account.
 After the one-time setup below (backend `.env`, database, admin accounts), start everything with:
 
 ```
-dev.cmd                       # phone with Expo Go on the same Wi-Fi (default)
-dev.cmd -Device emulator      # Android emulator instead (start it first)
-dev.cmd -Skip worker,admin    # leave some parts out
+.\dev.cmd                       # phone with Expo Go on the same Wi-Fi (default)
+.\dev.cmd -Device emulator      # Android emulator instead (start it first)
+.\dev.cmd -Skip worker,admin    # leave some parts out
 ```
 
 It first opens the hosted mock bank's website in your browser, so the bank (which sleeps when idle) wakes up while
 the rest starts; that page is also where test customers approve requests with their UPI PIN (`-Skip bank` to leave
 it out). Then it opens one Windows Terminal window with a tab each for the backend, the worker, the admin website and
 Expo, and points the mobile app at this PC (`mobile/.env.local`). Scan the QR code in the Expo tab with Expo Go. Sign-in codes
-are in the admin website's Dev inbox (http://localhost:3000). Close the window to stop everything. `dev.cmd -DryRun`
+are in the admin website's Dev inbox (http://localhost:3000). Close the window to stop everything. `.\dev.cmd -DryRun`
 shows what it would start.
 
 ## Backend
@@ -159,11 +159,11 @@ website) and password-only admin sign-in, on a public address. Use mock money an
    Expo Go needs). Then publish from the repo root:
 
    ```
-   publish-app.cmd -ApiUrl https://<api>.onrender.com
+   .\publish-app.cmd -ApiUrl https://<api>.onrender.com
    ```
 
    On the phone, sign in to Expo Go with the same Expo account and open **paymentsapp**. After any change to the app,
-   run `publish-app.cmd` again (it remembers the address in `mobile/.env.render`).
+   run `.\publish-app.cmd` again (it remembers the address in `mobile/.env.render`).
 
 To change an admin's password on the deployment, run from `backend/` with `DATABASE_URL` set to the branch:
 `uv run python -m paymentsapp.cli reset-admin-password --login-id <login>`.
@@ -200,6 +200,13 @@ Phase 3 (wallet and payments) is built. In the app's **Wallet**:
 - **Pay a UPI ID**, for example a merchant created as an ordinary customer on the mock bank website.
 - **Send to a wallet** (another app customer, by mobile number) and **Withdraw to bank**: both need full KYC, and
   for sending, the recipient needs full KYC too.
+
+Spend insights (AI) are in the app under **Spend insights**: turn them on, optionally include the linked bank
+account (approved under **App Permissions** on the mock bank website), and see this month's spending by category
+with short cards about what changed. The figures are computed by the backend; an AI model only words them. Without a
+model the cards use template text. To use OpenAI, open **Plugins > openai** on the admin website, propose your model
+name (for example `gpt-4.1-mini`), the API key and **enabled**, and have the second admin approve it. Rules and
+thresholds are in `config/insights.yaml`; see `docs/compliance/ai-governance.md` for what the model may see.
 
 Payments out are confirmed with the app PIN. Limits by KYC tier are in `config/compliance_limits.yaml`. The admin
 website's **Reconciliation** page shows the ledger totals and compares the escrow account with the bank. The bank's

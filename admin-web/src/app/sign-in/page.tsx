@@ -16,6 +16,14 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
             <p className="mt-2 text-xs text-amber-700">Demo mode: authenticator code switched off (development only).</p>
           )}
         </div>
+        {!options.reachable && (
+          <div className="mb-4">
+            <Notice tone="error">
+              The backend isn&apos;t answering at <span className="break-all font-mono">{options.backend}</span>. If it
+              was asleep, refresh in a minute. Otherwise check ADMIN_API_BASE_URL on this website&apos;s host.
+            </Notice>
+          </div>
+        )}
         {expired && (
           <div className="mb-4">
             <Notice tone="warning">Your session ended. Sign in again.</Notice>

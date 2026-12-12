@@ -6,7 +6,8 @@ Every BANK_EVENT_POLL_SECONDS it:
 - reads the bank's /events feed and handles any event the webhook missed (plan 9.5);
 - settles payments still waiting on the bank: collect requests awaiting approval, and UNKNOWN payments whose
   answer was lost, retried with their original idempotency key (plan M5, 9.4);
-- once a day, reconciles the previous day's escrow movements with the bank (plan M4).
+- once a day, reconciles the previous day's escrow movements with the bank (plan M4);
+- once a day from 01:00 IST, updates spend insights for customers who have them turned on (plan M11).
 Running two workers is safe: a database lock lets only one poll at a time, and each payment is settled under a row
 lock. Stop it with Ctrl+C.
 """
@@ -21,6 +22,8 @@ from paymentsapp.db.session import get_session
 from paymentsapp.integrations.registry import ProviderUnavailable, close_clients
 from paymentsapp.modules.bankevents.service import poll_once
 from paymentsapp.modules.compliance.limits import IST
+from paymentsapp.modules.controls.service import get_value
+from paymentsapp.modules.insights import service as insights
 from paymentsapp.modules.payments.service import sweep
 from paymentsapp.modules.wallet.reconciliation import ran_today_for, reconcile
 
@@ -58,6 +61,26 @@ async def reconcile_round() -> None:
         log.info("reconciled", extra={"date": str(yesterday), "clean": result.clean, "matched": result.matched})
 
 
+INSIGHTS_PER_ROUND = 20
+
+
+async def insights_round() -> None:
+    if datetime.now(IST).hour < 1:
+        return
+    async for session in get_session():
+        if not await get_value(session, "ai_insights"):
+            return
+        due = await insights.due_for_nightly(session, INSIGHTS_PER_ROUND)
+        for customer_id in due:
+            try:
+                await insights.run(session, customer_id, "nightly")
+            except Exception:
+                await session.rollback()
+                log.exception("insights run failed", extra={"customer": str(customer_id)})
+        if due:
+            log.info("insights updated", extra={"customers": len(due)})
+
+
 async def run() -> None:
     interval = get_settings().bank_event_poll_seconds
     log.info("worker started", extra={"poll_seconds": interval})
@@ -76,6 +99,10 @@ async def run() -> None:
                 await reconcile_round()
             except Exception:
                 log.exception("reconciliation round failed")
+            try:
+                await insights_round()
+            except Exception:
+                log.exception("insights round failed")
             await asyncio.sleep(interval)
     finally:
         await close_clients()

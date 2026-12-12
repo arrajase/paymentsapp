@@ -5,9 +5,11 @@ name: mock bank contract
 # variables > Actions): MOCKBANK_API_KEY, MOCKBANK_ESCROW_UPI_ID, MOCKBANK_OPERATING_UPI_ID and
 # MOCKBANK_TEST_CUSTOMER_UPI_ID. Use a separate API client for CI, not the one your development backend uses.
 
+# Manual only for now (Actions > mock bank contract > Run workflow): the demo deployment doesn't need a nightly check.
+# To run it nightly again, add the secrets above and put back:
+#   schedule:
+#     - cron: "30 21 * * *" # 03:00 IST every day
 on:
-  schedule:
-    - cron: "30 21 * * *" # 03:00 IST every day
   workflow_dispatch:
 
 permissions:

@@ -21,6 +21,7 @@ from paymentsapp.integrations.bank_gateway import BankError, BankEvent
 from paymentsapp.integrations.registry import ProviderUnavailable, get_bank_event_source
 from paymentsapp.modules.bankevents.models import BankEventCursor, BankEventReceipt
 from paymentsapp.modules.payments import service as payments
+from paymentsapp.modules.statements import service as statements
 from paymentsapp.modules.upi import service as upi
 
 log = logging.getLogger(__name__)
@@ -67,7 +68,9 @@ async def handle(session: AsyncSession, provider: str, event: BankEvent, source:
     if event.type == "consent.updated":
         consent_id = event.data.get("consent_id")
         if isinstance(consent_id, str):
+            # A consent is either a UPI link's or a statement consent for insights; each looks up its own.
             await upi.on_consent_updated(session, consent_id)
+            await statements.on_consent_updated(session, consent_id)
     elif event.type == "collect_request.updated":
         collect_id = event.data.get("collect_id")
         if isinstance(collect_id, str):

@@ -66,7 +66,10 @@ catch {
 
 Push-Location $mobile
 try {
-    npx eas-cli update --branch demo --message $Message --non-interactive
+    # --environment picks which of Expo's own stored variable sets to use (development, preview or production). This
+    # project keeps none there: the backend address comes from EXPO_PUBLIC_API_URL above.
+    # --platform all publishes for iPhone and Android: app.json limits the app's platforms to those two (no web).
+    npx eas-cli update --branch demo --environment development --platform all --message $Message --non-interactive
     if ($LASTEXITCODE -ne 0) { Fail "Publishing failed; see the messages above." }
 }
 finally {
