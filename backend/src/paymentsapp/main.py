@@ -22,6 +22,7 @@ from paymentsapp.core.errors import register_error_handlers
 from paymentsapp.core.logging import configure_logging
 from paymentsapp.integrations.registry import close_clients
 from paymentsapp.modules.consent.router import router as consent_router
+from paymentsapp.modules.deals.router import router as deals_router
 from paymentsapp.modules.identity.router import router as identity_router
 from paymentsapp.modules.insights.router import router as insights_router
 from paymentsapp.modules.kyc.router import router as kyc_router
@@ -97,6 +98,7 @@ def create_app() -> FastAPI:
     app.include_router(upi_router)
     app.include_router(wallet_router)
     app.include_router(insights_router)
+    app.include_router(deals_router)
     app.include_router(webhooks_router)
 
     @app.get("/health", include_in_schema=False)

@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 UPI_SUFFIX = "@okmockbank"
+MOBILE_ATTEMPTS = 10
 
 
 class WebsiteError(Exception):
@@ -48,25 +49,46 @@ class MockBankWebsite:
         except (ValueError, KeyError, TypeError):
             return f"HTTP_{response.status_code}"
 
+    @staticmethod
+    def _error_message(response: httpx.Response) -> str:
+        try:
+            return str(response.json()["error"]["message"]).lower()
+        except (ValueError, KeyError, TypeError):
+            return ""
+
+    @staticmethod
+    def _mobiles(preferred: str) -> list[str]:
+        """The merchant's demo number, then fallbacks from a second demo range (79nn + the last six digits), for
+        when another bank customer already has it. A merchant's number doesn't matter to the payments app."""
+        return [preferred] + [f"79{n:02d}{preferred[-6:]}" for n in range(1, MOBILE_ATTEMPTS)]
+
+    async def _sign_up(self, who: DemoCustomer, password: str) -> bool:
+        """True if the customer was created, False if the login ID already exists (ours, from an earlier run)."""
+        for mobile in self._mobiles(who.mobile):
+            signup = await self._send(
+                "POST",
+                "/auth/signup",
+                {
+                    "first_name": who.first_name,
+                    "last_name": who.last_name,
+                    "login_id": who.login_id,
+                    "mobile_number": mobile,
+                    "password": password,
+                    "confirm_password": password,
+                },
+            )
+            if signup.is_success:
+                return True
+            message = self._error_message(signup)
+            if self._error_code(signup) != "CONFLICT":
+                raise WebsiteError(f"{who.login_id}: sign-up failed ({self._error_code(signup)})")
+            if "mobile" not in message:
+                return False  # the login ID is taken: try signing in with it
+        raise WebsiteError(f"{who.login_id}: every demo mobile number tried is already registered")
+
     async def ensure_merchant(self, who: DemoCustomer, password: str) -> tuple[str, bool]:
         """Make sure the customer, an INR account and the UPI ID exist. Returns (UPI ID, created anything)."""
-        created = False
-        signup = await self._send(
-            "POST",
-            "/auth/signup",
-            {
-                "first_name": who.first_name,
-                "last_name": who.last_name,
-                "login_id": who.login_id,
-                "mobile_number": who.mobile,
-                "password": password,
-                "confirm_password": password,
-            },
-        )
-        if signup.is_success:
-            created = True
-        elif self._error_code(signup) != "CONFLICT":
-            raise WebsiteError(f"{who.login_id}: sign-up failed ({self._error_code(signup)})")
+        created = await self._sign_up(who, password)
 
         self._http.cookies.clear()
         login = await self._send("POST", "/auth/login", {"login_id": who.login_id, "password": password})

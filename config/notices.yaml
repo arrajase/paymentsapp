@@ -19,6 +19,15 @@ purposes:
     summary: >-
       PLACEHOLDER. Let us analyse your wallet and linked bank transactions to show spending insights. You can switch
       this off at any time; we then delete data held only for it.
+  personalised_offers:
+    required: false
+    version: "0.1-placeholder"
+    title: Personalised offers
+    summary: >-
+      PLACEHOLDER. Let the deals assistant suggest shops and offers using your wallet balance, how you usually spend,
+      the shops you have paid, and the city and area you choose. An AI model reads your chat messages (with phone
+      numbers and UPI IDs removed) to understand what you want; it never sees your name or account details. You can
+      switch this off at any time; we then delete your chat history and saved location.
   marketing:
     required: false
     version: "0.1-placeholder"

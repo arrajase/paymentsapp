@@ -1,6 +1,6 @@
 import * as Crypto from "expo-crypto";
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "@/core/api/client";
 import type { Payee, Payment, Recipient, UpiLink, Wallet } from "@/core/api/types";
@@ -23,15 +23,16 @@ const POLL_MS = 3000;
  * customer's wallet by mobile number. Every payment is confirmed with the app PIN (step-up).
  */
 export default function Pay() {
-  const { kind = "merchant" } = useLocalSearchParams<{ kind: Kind }>();
+  // upi and amount (rupees) come prefilled from a deals suggestion.
+  const { kind = "merchant", upi, amount: suggested } = useLocalSearchParams<{ kind: Kind; upi?: string; amount?: string }>();
   const copy = COPY[kind];
   const { confirm, prompt } = useStepUp();
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [link, setLink] = useState<UpiLink | null | undefined>(undefined);
-  const [target, setTarget] = useState("");
+  const [target, setTarget] = useState(upi ?? "");
   const [payee, setPayee] = useState<Payee | null>(null);
   const [recipient, setRecipient] = useState<Recipient | null>(null);
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(suggested ?? "");
   // One key per attempt, kept with its step-up token, so a retry after a network error repeats the same payment.
   const [attempt, setAttempt] = useState<{ key: string; token: string } | null>(null);
   const [result, setResult] = useState<Payment | null>(null);
@@ -83,6 +84,15 @@ export default function Pay() {
   }
 
   const paise = parseRupees(amount);
+
+  // A prefilled UPI ID is checked straight away, so the payee's name shows before paying.
+  const checkedPrefill = useRef(false);
+  useEffect(() => {
+    if (upi && kind === "merchant" && !checkedPrefill.current) {
+      checkedPrefill.current = true;
+      void check();
+    }
+  });
 
   async function send() {
     if (paise === null) return;

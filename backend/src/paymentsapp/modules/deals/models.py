@@ -1,4 +1,5 @@
-"""The merchant catalogue the deals assistant recommends from (plan M12).
+"""The merchant catalogue the deals assistant recommends from, and each customer's chosen location and chat
+(plan M12).
 
 Every merchant is a real, payable business: its UPI ID exists at the bank, so "Pay" on a recommendation sends real
 (mock) money through the normal payment flow. A merchant's UPI ID isn't personal data and is kept in plain text.
@@ -9,6 +10,7 @@ applies only between its start and end dates. Prices are whole paise.
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -16,14 +18,16 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     func,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from paymentsapp.db.base import Base, CreatedAtMixin
@@ -81,3 +85,36 @@ class MerchantDiscount(CreatedAtMixin, Base):
     decided_by: Mapped[str | None] = mapped_column(String(64))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decision_note: Mapped[str | None] = mapped_column(String(300))
+
+
+class CustomerLocation(Base):
+    """Where the customer wants offers for: a city and area they picked, never a GPS position. Deleted when the
+    personalised offers consent is withdrawn."""
+
+    __tablename__ = "customer_locations"
+
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), primary_key=True)
+    city: Mapped[str] = mapped_column(String(40), nullable=False)
+    area: Mapped[str] = mapped_column(String(40), nullable=False)
+    set_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class DealMessage(CreatedAtMixin, Base):
+    """One turn of the deals chat. The text is encrypted. A customer turn keeps what was understood from it; an
+    assistant turn keeps the options shown and why, and which model and prompt wrote it. Deleted after
+    chat.keep_days, or at once when the consent is withdrawn; the audit log keeps which items were shown."""
+
+    __tablename__ = "deal_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('customer', 'assistant')", name="role"),
+        Index("ix_deal_messages_customer_id_created_at", "customer_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), nullable=False)
+    role: Mapped[str] = mapped_column(String(10), nullable=False)
+    text_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    request: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # customer turn: what was understood
+    options: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)  # assistant turn: what was shown, and why
+    written_by: Mapped[str | None] = mapped_column(String(80))  # "ai:<model>" or "template"
+    prompt_version: Mapped[str | None] = mapped_column(String(32))

@@ -208,6 +208,14 @@ model the cards use template text. To use OpenAI, open **Plugins > openai** on t
 name (for example `gpt-4.1-mini`), the API key and **enabled**, and have the second admin approve it. Rules and
 thresholds are in `config/insights.yaml`; see `docs/compliance/ai-governance.md` for what the model may see.
 
+The deals assistant is in the app under **Deals assistant**: turn on personalised offers, pick a city and area, and
+ask in your own words ("I'm craving cakes", "dinner under ₹300", "something cheaper"). It suggests up to three items
+from the demo merchants in `config/demo_merchants.yaml` that fit your wallet balance and usual spending; **Pay**
+opens the normal Pay screen with the shop's UPI ID and price filled in. Load the merchants once with
+`uv run python -m paymentsapp.cli seed-demo-merchants` from `backend/` (it creates them at the mock bank too; set `DEMO_MERCHANT_PASSWORD` first).
+Merchant discounts are proposed and approved on the admin website's **Merchants** page. Chat limits and locations
+are in `config/deals.yaml`.
+
 Payments out are confirmed with the app PIN. Limits by KYC tier are in `config/compliance_limits.yaml`. The admin
 website's **Reconciliation** page shows the ledger totals and compares the escrow account with the bank. The bank's
 escrow balance must equal the ledger's for a clean run, so money put into escrow outside the app (for example a test

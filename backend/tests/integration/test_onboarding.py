@@ -459,4 +459,9 @@ async def test_consents(client: httpx.AsyncClient, session: AsyncSession) -> Non
     statuses = {
         c["notice"]["purpose"]: c["granted"] for c in (await client.get("/v1/consents", headers=phone.auth)).json()
     }
-    assert statuses == {"terms_and_privacy": True, "ai_insights": False, "marketing": False}
+    assert statuses == {
+        "terms_and_privacy": True,
+        "ai_insights": False,
+        "personalised_offers": False,
+        "marketing": False,
+    }

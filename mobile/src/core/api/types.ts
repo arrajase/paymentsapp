@@ -145,3 +145,35 @@ export type Insights = {
   } | null;
   cards: InsightCard[];
 };
+
+export type DealOption = {
+  item_id: string;
+  item: string;
+  merchant: string;
+  upi_id: string;
+  area: string;
+  rating: number | null;
+  price: number; // paise, before discount
+  discount_percent: number;
+  net_price: number; // paise, what to pay
+  reasons: string[];
+  paid_before: boolean;
+  affordable: boolean;
+};
+
+export type DealMessage = {
+  id: string;
+  role: "customer" | "assistant";
+  text: string;
+  options: DealOption[];
+  written_by: "ai" | "template" | null;
+  created_at: string;
+};
+
+export type Deals = {
+  enabled: boolean;
+  notice: { purpose: string; version: string; title: string; summary: string };
+  locations: Record<string, string[]>;
+  location: { city: string; area: string } | null;
+  messages: DealMessage[];
+};

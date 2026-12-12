@@ -7,7 +7,8 @@ Every BANK_EVENT_POLL_SECONDS it:
 - settles payments still waiting on the bank: collect requests awaiting approval, and UNKNOWN payments whose
   answer was lost, retried with their original idempotency key (plan M5, 9.4);
 - once a day, reconciles the previous day's escrow movements with the bank (plan M4);
-- once a day from 01:00 IST, updates spend insights for customers who have them turned on (plan M11).
+- once a day from 01:00 IST, updates spend insights for customers who have them turned on (plan M11);
+- once a day, deletes deals chat older than its keep_days (plan M12).
 Running two workers is safe: a database lock lets only one poll at a time, and each payment is settled under a row
 lock. Stop it with Ctrl+C.
 """
@@ -23,6 +24,7 @@ from paymentsapp.integrations.registry import ProviderUnavailable, close_clients
 from paymentsapp.modules.bankevents.service import poll_once
 from paymentsapp.modules.compliance.limits import IST
 from paymentsapp.modules.controls.service import get_value
+from paymentsapp.modules.deals import assistant as deals
 from paymentsapp.modules.insights import service as insights
 from paymentsapp.modules.payments.service import sweep
 from paymentsapp.modules.wallet.reconciliation import ran_today_for, reconcile
@@ -81,6 +83,20 @@ async def insights_round() -> None:
             log.info("insights updated", extra={"customers": len(due)})
 
 
+_deals_cleaned_on: list[str] = []
+
+
+async def deals_cleanup_round() -> None:
+    today = str(datetime.now(IST).date())
+    if _deals_cleaned_on and _deals_cleaned_on[-1] == today:
+        return
+    async for session in get_session():
+        deleted = await deals.delete_old(session)
+        _deals_cleaned_on.append(today)
+        if deleted:
+            log.info("old deals chat deleted", extra={"messages": deleted})
+
+
 async def run() -> None:
     interval = get_settings().bank_event_poll_seconds
     log.info("worker started", extra={"poll_seconds": interval})
@@ -103,6 +119,10 @@ async def run() -> None:
                 await insights_round()
             except Exception:
                 log.exception("insights round failed")
+            try:
+                await deals_cleanup_round()
+            except Exception:
+                log.exception("deals cleanup round failed")
             await asyncio.sleep(interval)
     finally:
         await close_clients()

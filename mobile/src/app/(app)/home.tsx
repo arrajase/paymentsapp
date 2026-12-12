@@ -80,6 +80,7 @@ export default function Home() {
           )}
           {me.kyc.tier !== "T0" && <Button title="Bank accounts (UPI)" onPress={() => router.push("/upi")} />}
           {wallet?.enabled && <Button title="Spend insights" variant="secondary" onPress={() => router.push("/insights")} />}
+          {wallet?.enabled && <Button title="Deals assistant" variant="secondary" onPress={() => router.push("/deals")} />}
           <Button title="Privacy and consents" variant="secondary" onPress={() => router.push("/consents")} />
 
           {fingerprint.available && (

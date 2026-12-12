@@ -543,6 +543,8 @@ What "returns" can legally mean here:
 
 **API:** `GET /v1/deals`, `GET /v1/deals/{id}`, `POST /v1/deals/{id}/feedback`. Back-office: `POST /admin/deals/cards/{id}/approve`
 
+**As built for the demo (December 2026):** a chat assistant for food and treats, not the research stage. The catalogue is 12 fictional merchants with real (mock bank) UPI IDs, items and prices (`config/demo_merchants.yaml`); the only "returns" are merchant discounts, each approved by a second admin. `deals_recommender` reads the message into catalogue words and words the reply; `modules/deals/assistant.py` ranks by the wallet balance, usual spend, shops paid before, discount, rating and the area the customer chose. Needs the `personalised_offers` consent. API: `GET /v1/deals`, `PUT /v1/deals/location`, `POST` and `DELETE /v1/deals/chat`; admin: `GET /admin/v1/merchants`, `POST /admin/v1/merchants/{id}/discounts`, `POST /admin/v1/discounts/{id}/approve|reject|withdraw`. Investment products stay out of scope.
+
 ### M13: Notifications
 - **Transaction alerts:** sent for every debit and credit by SMS and push or email. Each alert includes the amount, the balance, a reference, and how to report fraud.
 - **Channels:** SMS goes through a provider with a TRAI DLT-registered sender ID and templates. Email uses SPF, DKIM and DMARC.

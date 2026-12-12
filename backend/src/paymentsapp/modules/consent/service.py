@@ -16,6 +16,7 @@ from paymentsapp.modules.consent.models import ConsentRecord
 
 TERMS = "terms_and_privacy"
 AI_INSIGHTS = "ai_insights"
+PERSONALISED_OFFERS = "personalised_offers"
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,10 @@ async def withdraw(session: AsyncSession, customer_id: uuid.UUID, actor: Actor, 
         from paymentsapp.modules.insights.service import purge
 
         await purge(session, customer_id, actor)
+    if purpose == PERSONALISED_OFFERS:
+        from paymentsapp.modules.deals.assistant import purge as purge_deals
+
+        await purge_deals(session, customer_id, actor)
     await record(session, actor, "consent.withdrawn", "customer", str(customer_id), after={"purpose": purpose})
 
 

@@ -17,6 +17,8 @@ class FakeWebsite:
         self.accounts: list[dict[str, str]] = [{"account_id": "acc1", "currency": "INR"}] if exists else []
         self.upis: list[str] = ["sweetcrumbs@okmockbank"] if exists else []
         self.requests: list[httpx.Request] = []
+        self.taken_mobiles: set[str] = set()
+        self.mobiles_used: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -26,6 +28,10 @@ class FakeWebsite:
         if path == "/auth/signup":
             if body["login_id"] in self.customers:
                 return httpx.Response(409, json={"error": {"code": "CONFLICT", "message": "login id already taken"}})
+            if body["mobile_number"] in self.taken_mobiles:
+                message = "mobile number is already registered"
+                return httpx.Response(409, json={"error": {"code": "CONFLICT", "message": message}})
+            self.mobiles_used.append(body["mobile_number"])
             self.customers[body["login_id"]] = body["password"]
             return httpx.Response(200, json={"customer_id": "c1"})
         if path == "/auth/login":
@@ -77,3 +83,13 @@ def test_demo_merchants_file_is_valid() -> None:
     assert len({m.mobile for m in merchants}) == len(merchants)
     assert all(m.items and all(price > 0 for _, price, _ in m.items) for m in merchants)
     assert any("cake" in tags for m in merchants for _, _, tags in m.items)
+
+
+async def test_a_mobile_number_someone_else_has_is_replaced() -> None:
+    bank = FakeWebsite()
+    bank.taken_mobiles = {"7000000101", "7901000101"}
+    site = MockBankWebsite(BANK, transport=httpx.MockTransport(bank))
+    upi_id, created = await site.ensure_merchant(WHO, "pw")
+    await site.aclose()
+    assert (upi_id, created) == ("sweetcrumbs@okmockbank", True)
+    assert bank.mobiles_used == ["7902000101"]
